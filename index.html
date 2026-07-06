@@ -3,7 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.5</title>
+<!-- ============================================================
+  변경 이력
+  v0.1 (오현민) : 추가/수정 모달 입력칸(품명·규격·제조회사·위치·담당자)
+                  datalist 자동완성. 후보는 현재 DB에서 자동 추출.
+  v0.2 (오현민) : 헤더 버전 배지. 현 검교정일자 입력 시 차기 자동 +1년.
+  v0.3 (오현민) : 검교정 주기(1년/2년/참고용) 필드 도입 + 교정일 일괄수정 기능.
+  v0.4 (오현민) : 추가/수정 모달에 '부서' 선택 필드 추가(팀 이동 가능).
+                  일괄수정 모달 주기변경 시 해당 행만 갱신(체크상태 유지).
+  v0.5 (오현민) : [버그수정] 주기=참고용(cycle 0)인 계측기가 차기일이
+                  지나도 '만료'로 뜨고 알림메일 대상에 잡히던 문제 해결.
+                  → statusOf/imminentRows에서 참고용은 만료판정 자체를
+                    건너뛰고 '참고용' 배지로 고정 표시, 메일 대상 제외.
+                  범례에 '참고용' 항목 추가.
+                  ※ 데이터 구조 변경 없음 · SQL 불필요
+============================================================ -->
+
 <style>
 :root{
   --bg:#eef1f4; --panel:#ffffff; --ink:#1b2330; --ink2:#5a6678; --ink3:#8a94a6;
@@ -129,6 +145,9 @@ td.act{text-align:right;white-space:nowrap}
   border-radius:7px;padding:8px 10px;color:var(--ink)}
 .fld input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .fld input[type=date]{font-family:var(--mono)}
+.fld select{font-family:var(--sans);font-size:13px;border:1px solid var(--line);
+  border-radius:7px;padding:8px 10px;color:var(--ink);background:#fff}
+.fld select:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .mfoot{padding:14px 22px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px}
 .mfoot .right{display:flex;gap:10px}
 
@@ -160,7 +179,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장</h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.5</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -180,6 +199,7 @@ td.act{text-align:right;white-space:nowrap}
     <button class="btn" id="btnAdd"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>계측기 추가</button>
     <button class="btn" id="btnXlsx"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>엑셀</button>
     <button class="btn" id="btnPrint"><svg viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>인쇄</button>
+    <button class="btn" id="btnBulk"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>교정일 일괄수정</button>
     <button class="btn" id="btnMail"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" fill="none"/><path d="M22 6l-10 7L2 6"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>알림 메일</button>
     <button class="btn" id="btnMailCfg" title="알림 메일 설정"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
   </div>
@@ -216,6 +236,7 @@ td.act{text-align:right;white-space:nowrap}
     <span class="item"><span class="d" style="background:var(--c-90)"></span>61~90일</span>
     <span class="item"><span class="d" style="background:var(--c-ok)"></span>90일 초과(정상)</span>
     <span class="item"><span class="d" style="background:var(--c-na)"></span>미입력</span>
+    <span class="item"><span class="d" style="background:var(--c-na)"></span>참고용(교정 안 함)</span>
   </div>
 
   <div class="foot">
@@ -232,16 +253,24 @@ td.act{text-align:right;white-space:nowrap}
   <div class="modal">
     <h3 id="mtitle">계측기 추가</h3>
     <div class="form">
-      <div class="fld full"><label>품 명</label><input id="f_name" placeholder="예: 내외측 캘리퍼(디지털형)"></div>
-      <div class="fld"><label>규 격</label><input id="f_spec" placeholder="예: (0~200)mm/0.01mm"></div>
-      <div class="fld"><label>제조회사</label><input id="f_maker" placeholder="예: MITUTOYO"></div>
+      <div class="fld full"><label>부 서</label><select id="f_team"></select></div>
+      <div class="fld full"><label>품 명</label><input id="f_name" list="dl_name" autocomplete="off" placeholder="예: 내외측 캘리퍼(디지털형)"></div>
+      <div class="fld"><label>규 격</label><input id="f_spec" list="dl_spec" autocomplete="off" placeholder="예: (0~200)mm/0.01mm"></div>
+      <div class="fld"><label>제조회사</label><input id="f_maker" list="dl_maker" autocomplete="off" placeholder="예: MITUTOYO"></div>
       <div class="fld"><label>기기번호</label><input id="f_serial"></div>
       <div class="fld"><label>구입일자</label><input id="f_buy" type="date"></div>
       <div class="fld"><label>현 검교정일자</label><input id="f_calib" type="date"></div>
       <div class="fld"><label>차기 검교정일자</label><input id="f_next" type="date"></div>
-      <div class="fld"><label>현재위치</label><input id="f_loc"></div>
-      <div class="fld"><label>담당자</label><input id="f_owner"></div>
+      <div class="fld"><label>현재위치</label><input id="f_loc" list="dl_loc" autocomplete="off"></div>
+      <div class="fld"><label>담당자</label><input id="f_owner" list="dl_owner" autocomplete="off"></div>
       <div class="fld"><label>폐기일자</label><input id="f_disposal" type="date"></div>
+      <div class="fld"><label>검교정 주기</label>
+        <select id="f_cycle">
+          <option value="1">1년 (기본)</option>
+          <option value="2">2년</option>
+          <option value="0">참고용 (교정 안 함)</option>
+        </select>
+      </div>
       <div class="fld full"><label>비고</label><input id="f_remark"></div>
     </div>
     <div class="mfoot">
@@ -285,6 +314,39 @@ td.act{text-align:right;white-space:nowrap}
     </div>
   </div>
 </div>
+
+<!-- 교정일 일괄수정 모달 -->
+<div class="scrim" id="bulkScrim">
+  <div class="modal" style="max-width:760px">
+    <h3>교정일 일괄수정</h3>
+    <div style="padding:14px 22px 4px;display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">
+      <div class="fld"><label>교정 실시일</label><input id="b_date" type="date"></div>
+      <div class="fld"><label>팀</label><select id="b_team"></select></div>
+      <div style="flex:1"></div>
+      <div style="font-size:12px;color:var(--ink2);padding-bottom:8px">선택 <b id="b_cnt" style="color:var(--ink);font-family:var(--mono)">0</b>개</div>
+    </div>
+    <div style="padding:2px 22px 8px;display:flex;gap:8px;align-items:center">
+      <button class="btn" id="b_all" style="font-size:11.5px;padding:6px 10px">전체선택</button>
+      <button class="btn" id="b_none" style="font-size:11.5px;padding:6px 10px">해제</button>
+      <span style="font-size:11px;color:var(--ink3)">· 참고용은 체크 불가(자동 제외) · 주기 바꾸면 차기일이 그에 맞게 계산됨</span>
+    </div>
+    <div id="b_list" style="max-height:48vh;overflow:auto;padding:0 22px;border-top:1px solid var(--line2)"></div>
+    <div class="mfoot">
+      <span style="font-size:11px;color:var(--ink3);align-self:center">체크한 것만 → 현 교정일 = 실시일, 차기 = 실시일 + 주기(년)</span>
+      <div class="right">
+        <button class="btn" id="b_cancel">취소</button>
+        <button class="btn primary" id="b_apply">적용</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 입력 자동완성 목록 (기존 계측기 데이터에서 자동 생성) -->
+<datalist id="dl_name"></datalist>
+<datalist id="dl_spec"></datalist>
+<datalist id="dl_maker"></datalist>
+<datalist id="dl_loc"></datalist>
+<datalist id="dl_owner"></datalist>
 
 <div class="toast" id="toast"></div>
 
@@ -365,6 +427,7 @@ function daysLeft(nextStr){
 }
 function statusOf(rec){
   if(rec.disposal) return {k:"disp",cls:"b-na",label:"폐기",d:null};
+  if(Number(rec.cycle)===0) return {k:"ref",cls:"b-na",label:"참고용",d:null};
   const d=daysLeft(rec.next);
   if(d===null) return {k:"na",cls:"b-na",label:"미입력",d:null};
   if(d<0)   return {k:"exp",cls:"b-exp",label:"만료",d};
@@ -398,7 +461,7 @@ function fmtD(s){return s?s.replace(/-/g,"."):"";}
 function renderKpis(){
   const rows=allRows();
   const cnt={exp:0,d30:0,d60:0,d90:0,ok:0,na:0};
-  rows.forEach(r=>{const k=statusOf(r).k; if(k==="disp"){cnt.na++}else cnt[k]++;});
+  rows.forEach(r=>{const k=statusOf(r).k; if(k==="disp"||k==="ref"){cnt.na++}else cnt[k]++;});
   const defs=[
     {k:null, lab:"총 보유", n:rows.length, color:"var(--ink)"},
     {k:"exp",lab:"만료",    n:cnt.exp, color:"var(--c-exp)"},
@@ -466,41 +529,88 @@ function renderMeta(){
 
 function render(){renderKpis();renderTabs();renderRows();renderMeta();}
 
+/* 날짜 +n년 (로컬 기준, yyyy-mm-dd). toISOString은 UTC라 하루 밀릴 수 있어 직접 조립 */
+function addYears(iso,n){
+  if(!iso) return "";
+  const [y,m,d]=iso.split("-").map(Number);
+  const dt=new Date(y+n, m-1, d);
+  const p=x=>String(x).padStart(2,"0");
+  return `${dt.getFullYear()}-${p(dt.getMonth()+1)}-${p(dt.getDate())}`;
+}
+
+/* 부서 select 채우기 (TEAMS 기준) */
+function buildTeamSelect(sel){
+  $("f_team").innerHTML=TEAMS.map(t=>`<option value="${t}" ${t===sel?'selected':''}>${t}</option>`).join("");
+}
+
 /* ---- modal ---- */
 const $=id=>document.getElementById(id);
+
+/* 입력 자동완성 목록: 현재 DB 전체(전 팀)에서 필드별 고유값을 뽑아 채움.
+   새 계측기가 추가되면 그 값도 다음부터 자동으로 후보에 나옴(별도 관리 불필요). */
+function buildDatalists(){
+  const keys=["name","spec","maker","loc","owner"];
+  const sets={name:new Set(),spec:new Set(),maker:new Set(),loc:new Set(),owner:new Set()};
+  TEAMS.forEach(t=>DB[t].forEach(r=>{
+    keys.forEach(k=>{ const v=(r[k]||"").trim(); if(v) sets[k].add(v); });
+  }));
+  keys.forEach(k=>{
+    const el=$("dl_"+k); if(!el)return;
+    el.innerHTML=[...sets[k]].sort((a,b)=>a.localeCompare(b,"ko"))
+      .map(v=>`<option value="${esc(v)}"></option>`).join("");
+  });
+}
+
 function openAdd(){
+  buildDatalists();
   editKey=null; $("mtitle").textContent="계측기 추가"; $("btnDel").style.display="none";
   ["name","spec","maker","serial","buy","calib","next","loc","owner","disposal","remark"]
     .forEach(k=>$("f_"+k).value="");
+  $("f_cycle").value="1";
+  buildTeamSelect(curTeam!=="전체"?curTeam:TEAMS[0]);
   $("scrim").classList.add("on");
 }
 function openEdit(team,idx){
+  buildDatalists();
   editKey={team,idx}; const r=DB[team][idx];
+  buildTeamSelect(team);
   $("mtitle").textContent=`수정 · ${team} #${r.no}`; $("btnDel").style.display="inline-flex";
   $("f_name").value=r.name||""; $("f_spec").value=r.spec||""; $("f_maker").value=r.maker||"";
   $("f_serial").value=r.serial||""; $("f_buy").value=r.buy||""; $("f_calib").value=r.calib||"";
   $("f_next").value=r.next||""; $("f_loc").value=r.loc||""; $("f_owner").value=r.owner||"";
   $("f_disposal").value=r.disposal||""; $("f_remark").value=r.remark||"";
+  $("f_cycle").value=String(r.cycle??1);
   $("scrim").classList.add("on");
 }
 function closeModal(){$("scrim").classList.remove("on");}
 function gather(){
-  return {name:$("f_name").value.trim(),spec:$("f_spec").value.trim(),maker:$("f_maker").value.trim(),
+  return {team:$("f_team").value,
+    name:$("f_name").value.trim(),spec:$("f_spec").value.trim(),maker:$("f_maker").value.trim(),
     serial:$("f_serial").value.trim(),buy:$("f_buy").value,disposal:$("f_disposal").value,
     calib:$("f_calib").value,next:$("f_next").value,loc:$("f_loc").value.trim(),
-    owner:$("f_owner").value.trim(),remark:$("f_remark").value.trim()};
+    owner:$("f_owner").value.trim(),remark:$("f_remark").value.trim(),
+    cycle:Number($("f_cycle").value)};
 }
 function saveRec(){
   const v=gather();
   if(!v.name){toast("품명을 입력하세요");return;}
+  const {team:newTeam,...rest}=v;
   if(editKey){
-    DB[editKey.team][editKey.idx]={...DB[editKey.team][editKey.idx],...v};
-    toast("수정되었습니다");
+    const {team:oldTeam,idx:oldIdx}=editKey;
+    if(newTeam!==oldTeam){
+      DB[oldTeam].splice(oldIdx,1);
+      DB[oldTeam].forEach((r,i)=>r.no=String(i+1));
+      const no=String(DB[newTeam].length+1);
+      DB[newTeam].push({no,...rest});
+      toast(`${newTeam} 팀으로 이동 저장되었습니다`);
+    }else{
+      DB[oldTeam][oldIdx]={...DB[oldTeam][oldIdx],...rest};
+      toast("수정되었습니다");
+    }
   }else{
-    const team=curTeam==="전체"?TEAMS[0]:curTeam;
-    const no=String(DB[team].length+1);
-    DB[team].push({no,...v});
-    toast(`${team} 팀에 추가되었습니다`);
+    const no=String(DB[newTeam].length+1);
+    DB[newTeam].push({no,...rest});
+    toast(`${newTeam} 팀에 추가되었습니다`);
   }
   save();closeModal();render();
 }
@@ -546,7 +656,103 @@ $("btnCancel").onclick=closeModal; $("scrim").onclick=e=>{if(e.target.id==="scri
 $("btnXlsx").onclick=exportXlsx; $("btnExport").onclick=exportJson;
 $("btnPrint").onclick=()=>window.print(); $("btnReset").onclick=resetAll;
 $("q").oninput=e=>{curQuery=e.target.value;render();};
+/* 현 검교정일자 입력/변경 → 차기 검교정일자 자동 +1년 (2년 주기는 이후 직접 수정) */
+$("f_calib").addEventListener("change",()=>{
+  const c=$("f_calib").value;
+  if(c) $("f_next").value=addYears(c,1);
+});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
+
+/* ============ 교정일 일괄수정 ============ */
+let bulkTeam="전체";
+function bulkRows(){
+  let o=[];
+  TEAMS.forEach(t=>{ if(bulkTeam!=="전체"&&bulkTeam!==t)return;
+    DB[t].forEach((r,i)=>o.push({r,team:t,idx:i})); });
+  return o;
+}
+function updateBulkCount(){
+  $("b_cnt").textContent=$("b_list").querySelectorAll(".bchk:checked").length;
+}
+function renderBulkList(){
+  const rows=bulkRows();
+  const d=$("b_date").value;
+  $("b_list").innerHTML=rows.map(({r,team,idx})=>{
+    const cyc=r.cycle??1, ref=(cyc===0);
+    const nextPrev=(d&&!ref)?fmtD(addYears(d,cyc)):"—";
+    return `<label class="brow" data-row="${team}_${idx}" style="display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line2);${ref?'opacity:.45':''}">
+      <input type="checkbox" class="bchk" data-team="${team}" data-idx="${idx}" ${ref?'disabled':'checked'} style="width:16px;height:16px;flex:none">
+      <span style="flex:1;min-width:0;font-size:12px"><b>${esc(r.name)}</b> <span style="color:var(--ink3)">${esc(r.spec)}</span><br><span style="font-family:var(--mono);font-size:11px;color:var(--ink2)">${esc(r.serial)} · ${team}</span></span>
+      <span class="bnext" style="font-family:var(--mono);font-size:10.5px;color:var(--ink3);white-space:nowrap;text-align:right">현 ${fmtD(r.calib)||'—'}<br>→ 차기 <b style="color:var(--ink2)">${nextPrev}</b></span>
+      <select class="bcyc" data-team="${team}" data-idx="${idx}" style="flex:none;font-size:11px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:#fff">
+        <option value="1" ${cyc===1?'selected':''}>1년</option>
+        <option value="2" ${cyc===2?'selected':''}>2년</option>
+        <option value="0" ${ref?'selected':''}>참고용</option>
+      </select>
+    </label>`;
+  }).join("");
+  $("b_list").querySelectorAll(".bcyc").forEach(sel=>sel.onchange=()=>refreshBulkRow(sel.dataset.team,+sel.dataset.idx));
+  $("b_list").querySelectorAll(".bchk").forEach(c=>c.onchange=updateBulkCount);
+  updateBulkCount();
+}
+/* 주기 변경 시: 해당 행만 갱신 (다른 행 체크상태는 그대로 유지) */
+function refreshBulkRow(team,idx){
+  const sel=`.brow[data-row="${team}_${idx}"]`;
+  const label=$("b_list").querySelector(sel);
+  if(!label)return;
+  const r=DB[team][idx];
+  const cyc=Number(label.querySelector(".bcyc").value);
+  r.cycle=cyc; save();
+  const ref=(cyc===0);
+  const d=$("b_date").value;
+  const nextPrev=(d&&!ref)?fmtD(addYears(d,cyc)):"—";
+  label.style.opacity=ref?'.45':'';
+  const chk=label.querySelector(".bchk");
+  chk.disabled=ref; if(ref) chk.checked=false;
+  label.querySelector(".bnext").innerHTML=`현 ${fmtD(r.calib)||'—'}<br>→ 차기 <b style="color:var(--ink2)">${nextPrev}</b>`;
+  updateBulkCount();
+}
+/* 실시일 변경 시: 체크상태 안 건드리고 차기 미리보기 텍스트만 갱신 */
+function refreshBulkPreview(){
+  const d=$("b_date").value;
+  $("b_list").querySelectorAll(".brow").forEach(label=>{
+    const [team,idxStr]=label.dataset.row.split("_"); const idx=+idxStr;
+    const r=DB[team][idx]; const cyc=r.cycle??1, ref=(cyc===0);
+    const nextPrev=(d&&!ref)?fmtD(addYears(d,cyc)):"—";
+    label.querySelector(".bnext").innerHTML=`현 ${fmtD(r.calib)||'—'}<br>→ 차기 <b style="color:var(--ink2)">${nextPrev}</b>`;
+  });
+}
+function openBulk(){
+  bulkTeam="전체";
+  $("b_date").value=todayISO();
+  $("b_team").innerHTML=`<option>전체</option>`+TEAMS.map(t=>`<option>${t}</option>`).join("");
+  renderBulkList();
+  $("bulkScrim").classList.add("on");
+}
+function applyBulk(){
+  const d=$("b_date").value;
+  if(!d){toast("교정 실시일을 입력하세요");return;}
+  const checks=[...$("b_list").querySelectorAll(".bchk:checked")];
+  if(!checks.length){toast("선택된 계측기가 없습니다");return;}
+  if(!confirm(`${checks.length}개 계측기의 현 교정일을 ${d.replace(/-/g,".")}로, 차기일을 주기대로 자동 수정할까요?`))return;
+  checks.forEach(c=>{
+    const r=DB[c.dataset.team][+c.dataset.idx];
+    const cyc=r.cycle??1;
+    if(cyc===0)return;
+    r.calib=d; r.next=addYears(d,cyc);
+  });
+  save(); render();
+  $("bulkScrim").classList.remove("on");
+  toast(`${checks.length}개 계측기를 수정했습니다`);
+}
+$("btnBulk").onclick=openBulk;
+$("b_cancel").onclick=()=>$("bulkScrim").classList.remove("on");
+$("bulkScrim").onclick=e=>{if(e.target.id==="bulkScrim")$("bulkScrim").classList.remove("on");};
+$("b_apply").onclick=applyBulk;
+$("b_date").onchange=refreshBulkPreview;
+$("b_team").onchange=e=>{bulkTeam=e.target.value;renderBulkList();};
+$("b_all").onclick=()=>{$("b_list").querySelectorAll(".bchk:not(:disabled)").forEach(c=>c.checked=true);updateBulkCount();};
+$("b_none").onclick=()=>{$("b_list").querySelectorAll(".bchk").forEach(c=>c.checked=false);updateBulkCount();};
 
 /* ============ 알림 메일 (EmailJS) ============ */
 const MAILCFG="taejin_calib_mail";
@@ -556,7 +762,7 @@ function saveMailCfg(c){try{localStorage.setItem(MAILCFG,JSON.stringify(c));}cat
 function imminentRows(days){
   const t=new Date(todayISO()+"T00:00:00");
   return allRowsEvery().map(r=>{
-    if(r.disposal||!r.next) return null;
+    if(r.disposal||!r.next||Number(r.cycle)===0) return null;
     const d=Math.round((new Date(r.next+"T00:00:00")-t)/86400000);
     return d<=days ? {...r,days:d} : null;
   }).filter(Boolean).sort((a,b)=>a.days-b.days);
