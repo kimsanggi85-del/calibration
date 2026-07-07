@@ -3,20 +3,21 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트 v0.5</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.6</title>
 <!-- ============================================================
   변경 이력
-  v0.1 (오현민) : 추가/수정 모달 입력칸(품명·규격·제조회사·위치·담당자)
-                  datalist 자동완성. 후보는 현재 DB에서 자동 추출.
-  v0.2 (오현민) : 헤더 버전 배지. 현 검교정일자 입력 시 차기 자동 +1년.
-  v0.3 (오현민) : 검교정 주기(1년/2년/참고용) 필드 도입 + 교정일 일괄수정 기능.
-  v0.4 (오현민) : 추가/수정 모달에 '부서' 선택 필드 추가(팀 이동 가능).
-                  일괄수정 모달 주기변경 시 해당 행만 갱신(체크상태 유지).
-  v0.5 (오현민) : [버그수정] 주기=참고용(cycle 0)인 계측기가 차기일이
-                  지나도 '만료'로 뜨고 알림메일 대상에 잡히던 문제 해결.
-                  → statusOf/imminentRows에서 참고용은 만료판정 자체를
-                    건너뛰고 '참고용' 배지로 고정 표시, 메일 대상 제외.
-                  범례에 '참고용' 항목 추가.
+  v0.1 (오현민) : 입력칸 datalist 자동완성.
+  v0.2 (오현민) : 헤더 버전 배지. 현 검교정일 입력 시 차기 자동 +1년.
+  v0.3 (오현민) : 검교정 주기(1/2/참고용) 필드 + 교정일 일괄수정.
+  v0.4 (오현민) : 부서 선택 필드 추가. 일괄수정 주기변경 시 체크상태 유지.
+  v0.5 (오현민) : 참고용(cycle 0)은 만료판정/알림메일 대상에서 제외.
+  v0.6 (오현민) : [중요 버그수정] 자동 알림메일이 클라우드 동기화보다
+                  먼저 발송돼, 이미 교정 끝난 계측기를 옛 로컬 데이터
+                  기준으로 '만료' 통지하던 문제 해결.
+                  · pullSupabase() 성공여부 반환하도록 변경
+                  · 자동발송(autoMailCheck)을 pull 성공 이후로 이동
+                    → 항상 클라우드 최신본으로 판단/발송
+                  · 동기화 실패 시엔 오발송 방지 위해 자동발송 건너뜀
                   ※ 데이터 구조 변경 없음 · SQL 불필요
 ============================================================ -->
 
@@ -179,7 +180,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.5</span></h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.6</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -388,7 +389,7 @@ function save(){
 
 /* ---- Supabase 동기화 ---- */
 async function pullSupabase(){
-  if(!supaOK) return;
+  if(!supaOK) return false;
   setSync("loading");
   try{
     const {data,error}=await supa.from("kv_store").select("value").eq("key",SUPA_DATAKEY).maybeSingle();
@@ -402,7 +403,8 @@ async function pullSupabase(){
       await pushSupabase();   // 클라우드가 비어있으면 현재 데이터를 최초 업로드
       setSync("ok");
     }
-  }catch(e){ console.warn("pull",e); setSync("err"); }
+    return true;
+  }catch(e){ console.warn("pull",e); setSync("err"); return false; }
 }
 async function pushSupabase(){
   if(!supaOK) return;
@@ -849,8 +851,15 @@ function autoMailCheck(){
 }
 
 render();
-autoMailCheck();
-if(supaOK){ setSync("loading"); pullSupabase(); } else { setSync("off"); }
+/* [중요] 자동 메일은 반드시 클라우드 최신 데이터를 받은 뒤에 판단/발송한다.
+   (예전엔 로컬 옛 데이터로 먼저 발송돼 이미 교정 끝난 계측기가 만료로 통지됐음) */
+if(supaOK){
+  setSync("loading");
+  pullSupabase().then(ok=>{ if(ok) autoMailCheck(); });   // 동기화 성공 시에만 발송
+} else {
+  setSync("off");
+  autoMailCheck();   // 클라우드 미연동 환경에서만 로컬 기준 발송
+}
 </script>
 </body>
 </html>
