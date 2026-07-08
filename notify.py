@@ -58,21 +58,67 @@
 ================================================================================
 """
 import os, json, smtplib, ssl, sys
-from datetime import date, datetime
+import urllib.request, urllib.error, urllib.parse
+from datetime import date, datetime, timezone, timedelta
 from email.mime.text import MIMEText
 from email.header import Header
 from email.utils import formataddr
 
-ALERT_DAYS = int(os.getenv("ALERT_DAYS", "30"))
+ALERT_DAYS = int(os.getenv("ALERT_DAYS") or "30")   # 빈 문자열이 와도 30으로
+
+# 한국시간(KST). GitHub Actions 러너는 UTC라, 그대로 두면 날짜가 하루 밀린다.
+KST = timezone(timedelta(hours=9))
+
+# ---- Supabase 접속값 (웹 관리대장 index.html 과 동일) ----------------------
+# anon(publishable) 키는 공개 전제로 설계된 키이며 RLS로 보호된다.
+# 이미 index.html(GitHub Pages)에 공개돼 있어 여기 두어도 보안 수준은 같다.
+SUPA_URL     = os.getenv("SUPA_URL",     "https://ebthltdmxpzlkfwvdloz.supabase.co")
+SUPA_KEY     = os.getenv("SUPA_KEY",     "sb_publishable_ZSgcZapb7cTgFezGmOV_ow_9MT15SnS")
+SUPA_DATAKEY = os.getenv("SUPA_DATAKEY", "calib:data")
+
+
+def load_from_supabase():
+    """웹 관리대장과 동일한 kv_store(calib:data)를 읽어온다. 이게 유일한 최신 원본."""
+    url = "%s/rest/v1/kv_store?select=value&key=eq.%s" % (
+        SUPA_URL.rstrip("/"), urllib.parse.quote(SUPA_DATAKEY, safe=""))
+    req = urllib.request.Request(url, headers={
+        "apikey": SUPA_KEY,
+        "Authorization": "Bearer " + SUPA_KEY,
+        "Accept": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=15) as r:
+        rows = json.load(r)
+    if not rows:
+        raise RuntimeError("kv_store 에 '%s' 키가 없음" % SUPA_DATAKEY)
+    v = rows[0].get("value")
+    return json.loads(v) if isinstance(v, str) else v
 
 
 def load_data():
-    """data.json 이 옆에 있으면 우선 사용, 없으면 내장 INSTRUMENTS 사용."""
+    """데이터 우선순위:
+       1) Supabase kv_store  = 웹 관리대장이 저장하는 최신 원본 (기본 경로)
+       2) 같은 폴더의 data.json (로컬/수동 테스트용)
+       3) 파일 내장 INSTRUMENTS (SUPA 미설정 시 최후)
+       ※ SUPA 설정이 있는데 조회에 실패하면, 옛 데이터로 잘못 발송하는 사고를
+          막기 위해 아예 중단한다(발송 안 함)."""
     here = os.path.dirname(os.path.abspath(__file__))
+
+    if SUPA_URL and SUPA_KEY:
+        try:
+            db = load_from_supabase()
+            print("데이터 출처: Supabase kv_store (최신)")
+            return db
+        except Exception as e:
+            # 옛 내장 데이터로 오발송하지 않도록 여기서 종료
+            raise SystemExit("Supabase 읽기 실패 → 오발송 방지 위해 발송 중단: %s" % e)
+
     ext = os.path.join(here, "data.json")
     if os.path.exists(ext):
+        print("데이터 출처: data.json")
         with open(ext, encoding="utf-8") as f:
             return json.load(f)
+
+    print("데이터 출처: 내장 INSTRUMENTS (주의: 옛 데이터일 수 있음)")
     return INSTRUMENTS
 
 
@@ -90,11 +136,20 @@ def parse_d(s):
 
 def collect():
     db = load_data()
-    today = date.today()
+    today = datetime.now(KST).date()        # KST 기준 (UTC면 하루 밀림)
     rows = []
     for team, items in db.items():
         for r in items:
             if r.get("disposal"):           # 폐기 제외
+                continue
+            raw = r.get("cycle", 1)
+            if raw is None or raw == "":    # 미설정은 1년으로 간주
+                raw = 1
+            try:
+                cyc = int(raw)              # 0은 그대로 보존해야 함(참고용)
+            except (TypeError, ValueError):
+                cyc = 1
+            if cyc == 0:                    # 참고용(교정 안 함) 제외 — 웹페이지와 동일
                 continue
             nd = parse_d(r.get("next"))
             if nd is None:                  # 차기일자 미입력 제외
@@ -185,7 +240,12 @@ def main():
     user = os.environ["SMTP_USER"]
     pw = os.environ["SMTP_PASS"]
     mfrom = os.getenv("MAIL_FROM", user)
-    tos = [a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip()]
+    # TEST_TO 가 있으면 그 주소로만 발송(테스트용). 없으면 실제 MAIL_TO.
+    test_to = os.getenv("TEST_TO", "").strip()
+    src = test_to if test_to else os.environ["MAIL_TO"]
+    tos = [a.strip() for a in src.split(",") if a.strip()]
+    if test_to:
+        print("※ 테스트 모드: %s 로만 발송" % tos)
 
     if rows:
         exp = sum(1 for r in rows if r["days"] < 0)
