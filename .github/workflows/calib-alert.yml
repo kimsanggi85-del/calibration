@@ -1,8 +1,21 @@
 name: 검교정 임박 알림
 on:
   schedule:
-    - cron: "0 23 * * *"
+    - cron: "0 23 * * *"      # 매일 08:00 KST (UTC 23:00)
   workflow_dispatch:
+    inputs:
+      test_to:
+        description: "테스트 수신자 (비우면 실제 MAIL_TO 로 발송)"
+        required: false
+        default: ""
+      alert_days:
+        description: "임박 기준일수 (비우면 30. 테스트로 9999 주면 전체가 대상)"
+        required: false
+        default: ""
+      send_when_empty:
+        description: "대상 0건일 때도 메일 보낼지 (1=보냄)"
+        required: false
+        default: "0"
 jobs:
   notify:
     runs-on: ubuntu-latest
@@ -11,7 +24,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - env:
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASS: ${{ secrets.SMTP_PASS }}
-          MAIL_TO:   ${{ secrets.MAIL_TO }}
+          SMTP_USER:       ${{ secrets.SMTP_USER }}
+          SMTP_PASS:       ${{ secrets.SMTP_PASS }}
+          MAIL_TO:         ${{ secrets.MAIL_TO }}
+          TEST_TO:         ${{ github.event.inputs.test_to }}
+          ALERT_DAYS:      ${{ github.event.inputs.alert_days }}
+          SEND_WHEN_EMPTY: ${{ github.event.inputs.send_when_empty }}
         run: python notify.py
