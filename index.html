@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트 v0.8.9 (불확도)</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.9.1 (불확도)</title>
 <!-- ============================================================
   변경 이력
   v0.1 (오현민) : 입력칸 datalist 자동완성.
@@ -14,6 +14,13 @@
   v0.7.6(오현민) : OCR 원본 디버그 영역을 스캔 순서(파일·페이지)로 정렬, 블록마다
                  복사 버튼 추가, 표의 기기번호를 클릭하면 해당 원본 위치로 이동.
                  (100페이지 이상 대량 배치에서 수동 확인/수정 편의를 위함)
+  v0.9.1(오현민) : «판정 안 함»을 골라도 판정이 그대로 남던 문제 수정. method_key만 비우면
+                 guessMethod가 품명 보고 종류를 되살려서 판정이 계속됐음 — judge_off 플래그
+                 (신규 컬럼)로 '판정하지 않기로 정함'을 명시적으로 구분.
+                 드롭다운도 «자동» / «판정 안 함» / 종류지정 셋으로 분리.
+  v0.9.0(오현민) : 대장 표의 U 칸을 눌러 저장된 불확도를 바로 수정/삭제. 인식 후 뒤늦게
+                 틀린 값을 발견하거나 잘못 저장된 걸 뺄 때 성적서를 다시 안 돌려도 됨.
+                 판정을 끄려면 종류를 «판정 안 함»으로. 쓰기는 내 DB뿐(대장은 읽기만).
   v0.8.9(오현민) : 길이(㎛) 단위가 아닌 계측기(저울·경도계·압력계·광조도계 등)는 불확도를
                  저장하지 않는다. U 단위가 계측기마다 달라(g·HV·kPa·%) ㎛로 읽어 u_mm에
                  넣으면 값이 통째로 틀리기 때문. 판정도 저장도 안 하고 성적서 원본으로 보관.
@@ -248,7 +255,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.8.9</span></h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.1</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -495,6 +502,11 @@ const METHOD_LABEL = {CMM:"3차원측정기", FORM:"형상측정기", ROUGH:"조
 /* 한 계측기의 판정 계산. 반환 {u_mm,t_mm,tar,ok,why} */
 function judge(r){
   const u = UNC[String(r.serial||"").trim()];
+  /* [v0.9.1] '판정 안 함'을 명시적 플래그로 구분한다.
+     method_key만 비우면 아래 guessMethod가 품명을 보고 종류를 되살려내서 판정이 그대로
+     돌아갔음(2197255 실측). 'method_key 없음(=자동추정에 맡김)'과 '판정하지 않기로 정함'은
+     다른 뜻이라, 후자는 judge_off 컬럼으로 따로 표시한다. */
+  if(u && u.judge_off) return {why:"판정끔", u_mm:(u.u_mm!=null)?u.u_mm:null, cal_date:u.cal_date};
   const mk = (u && u.method_key) || guessMethod(r.name, r.spec);
   /* [v0.8.3] 판정 대상이 아니어도(저울·정반·경도기 등) 저장된 불확도는 들고 나온다.
      합부를 못 매기는 것과 값이 없는 것은 다른 얘기라, 값이 있으면 대장에 보여준다. */
@@ -509,10 +521,17 @@ function judge(r){
 /* 표의 불확도 4개 셀 */
 function uncCells(r){
   const j = judge(r);
+  /* [v0.9.0] U 칸은 눌러서 고칠 수 있다. 인식 후 뒤늦게 값이 틀린 걸 발견했거나,
+     잘못 저장된 걸 지울 때 성적서를 다시 돌리지 않아도 되게 하기 위함.
+     고치는 대상은 내 DB(qc_instrument_uncertainty)뿐 — 대장은 건드리지 않는다. */
+  const sn = String(r.serial||"").trim();
+  const wrap = inner => `<td class="c mono unc-col uedit" data-sn="${esc(sn)}"
+      style="cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px" title="눌러서 불확도 수정/삭제">${inner}</td>`;
   const dim = '<td class="c unc-col" style="color:var(--ink3)">—</td>';
-  if(j.why==="대상아님"){
-    const u = j.u_mm!=null ? `<td class="c mono unc-col">${(j.u_mm*1000).toFixed(2)}㎛</td>` : dim;
-    return u+dim+dim+'<td class="c unc-col" style="color:var(--ink3);font-size:11px">대상아님</td>';
+  if(j.why==="대상아님" || j.why==="판정끔"){
+    const u = wrap(j.u_mm!=null ? `${(j.u_mm*1000).toFixed(2)}㎛` : '<span style="color:var(--ink3)">—</span>');
+    const label = j.why==="판정끔" ? "판정 안 함" : "대상아님";
+    return u+dim+dim+`<td class="c unc-col" style="color:var(--ink3);font-size:11px">${label}</td>`;
   }
   const uTxt = j.u_mm!=null ? (j.u_mm*1000).toFixed(2)+"㎛" : '<span style="color:var(--ink3)">—</span>';
   const tTxt = j.t_mm!=null ? (j.t_mm*1000).toFixed(1)+"㎛" : '<span style="color:var(--ink3)">—</span>';
@@ -524,7 +543,7 @@ function uncCells(r){
   } else {
     badge = `<span style="color:var(--ink3);font-size:11px">${j.why}</span>`;
   }
-  return `<td class="c mono unc-col">${uTxt}</td><td class="c mono unc-col">${tTxt}</td>`
+  return wrap(uTxt) + `<td class="c mono unc-col">${tTxt}</td>`
        + `<td class="c mono unc-col">${tarTxt}</td><td class="c unc-col">${badge}</td>`;
 }
 
@@ -706,6 +725,7 @@ function renderRows(){
     </tr>`;
   }).join("");
   tb.querySelectorAll(".ico").forEach(b=>b.onclick=()=>openEdit(b.dataset.t,+b.dataset.i));
+  tb.querySelectorAll(".uedit").forEach(td=>td.onclick=()=>openUncEdit(td.dataset.sn));
 }
 
 function renderMeta(){
@@ -1055,6 +1075,38 @@ if(supaOK){
   autoMailCheck();   // 클라우드 미연동 환경에서만 로컬 기준 발송
 }
 </script>
+<!-- ══════════════ 측정 불확도 수정/삭제 모달 (v0.9.0) ══════════════ -->
+<div class="scrim" id="uncEditMask">
+  <div class="modal" style="max-width:460px">
+    <h3>측정 불확도 수정</h3>
+    <div style="padding:16px 22px 4px">
+      <div style="font-size:12px;color:var(--ink2);margin-bottom:12px;line-height:1.6">
+        <b id="ue_name">—</b><br>
+        <span class="mono" style="font-size:11px;color:var(--ink3)" id="ue_serial">—</span>
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <div class="fld" style="flex:1;min-width:120px"><label>확장불확도 U (㎛, k=2)</label>
+          <input id="ue_u" type="number" step="0.01" placeholder="비우면 값 없음"></div>
+        <div class="fld" style="flex:1;min-width:140px"><label>판정 종류</label>
+          <select id="ue_mk"></select></div>
+      </div>
+      <div class="fld" style="margin-top:10px"><label>교정일</label><input id="ue_date" type="date"></div>
+      <p style="font-size:11px;color:var(--ink3);line-height:1.6;margin:12px 0 4px">
+        · 판정 기준(T)은 부품 도면 공차에서 자동 계산되는 값이라 여기서 못 고칩니다.
+          판정을 끄려면 <b>판정 종류</b>를 «판정 안 함»으로 두세요.<br>
+        · 여기서 고치는 건 불확도 DB뿐이고, 대장(품명·교정일 등)은 바뀌지 않습니다.
+      </p>
+    </div>
+    <div class="mfoot">
+      <button class="btn" id="ue_del" style="color:#dc2626;border-color:#fca5a5">삭제</button>
+      <div class="right">
+        <button class="btn" id="ue_cancel">취소</button>
+        <button class="btn primary" id="ue_save">저장</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ══════════════ 측정 불확도 성적서 인식 모달 ══════════════ -->
 <div class="scrim" id="uncMask">
   <div class="modal" style="max-width:980px">
@@ -1659,6 +1711,72 @@ document.getElementById("uncSave").onclick = async ()=>{
     btn.style.display="none";
   }catch(e){ alert("저장 실패: "+e.message); }
   finally{ btn.disabled=false; }
+};
+
+/* ══════════════ 측정 불확도 수정/삭제 (v0.9.0) ══════════════
+   인식 후 뒤늦게 값이 틀린 걸 발견했거나 잘못 저장된 걸 지울 때, 성적서를 다시 돌리지
+   않고 대장 표의 U 칸에서 바로 고친다. 쓰기 대상은 내 DB뿐(대장은 읽기만). */
+let _ueSerial = null;
+function openUncEdit(serial){
+  const sn = String(serial||"").trim();
+  if(!sn){ toast("기기번호가 없는 행입니다"); return; }
+  _ueSerial = sn;
+  let led = null;
+  TEAMS.forEach(t=>(DB[t]||[]).forEach(r=>{ if(String(r.serial||"").trim()===sn) led = r; }));
+  const u = UNC[sn];
+  $("ue_name").textContent   = led ? `${led.name||"—"} ${led.spec||""}`.trim() : "(대장에 없는 기기번호)";
+  $("ue_serial").textContent = sn;
+  $("ue_u").value    = (u && u.u_mm!=null) ? +(u.u_mm*1000).toFixed(2) : "";
+  $("ue_date").value = (u && u.cal_date) || "";
+  /* [v0.9.1] 세 가지를 명확히 나눈다: 자동추정에 맡김 / 판정 끔 / 종류 지정.
+     예전엔 «판정 안 함»과 «자동추정»이 한 항목에 뒤섞여 있어서, 골라도 자동추정이
+     그대로 먹히는 게 당연해 보였음. */
+  const autoMk = led ? guessMethod(led.name, led.spec) : null;
+  const off = !!(u && u.judge_off);
+  const cur = off ? "OFF" : (u && u.method_key ? u.method_key : "");
+  $("ue_mk").innerHTML =
+      `<option value="" ${cur===""?"selected":""}>«자동»${autoMk?` — ${METHOD_LABEL[autoMk]}`:" — 판정 대상 아님"}</option>`
+    + `<option value="OFF" ${off?"selected":""}>«판정 안 함» (U만 기록)</option>`
+    + Object.keys(METHOD_LABEL).map(k=>`<option value="${k}" ${cur===k?"selected":""}>${METHOD_LABEL[k]}</option>`).join("");
+  $("ue_del").style.display = u ? "" : "none";   // 저장된 게 없으면 삭제 버튼 숨김
+  $("uncEditMask").classList.add("on");
+}
+$("ue_cancel").onclick = ()=>$("uncEditMask").classList.remove("on");
+$("uncEditMask").onclick = e=>{ if(e.target.id==="uncEditMask") $("uncEditMask").classList.remove("on"); };
+document.addEventListener("keydown", e=>{ if(e.key==="Escape") $("uncEditMask").classList.remove("on"); });
+
+$("ue_save").onclick = async ()=>{
+  const sn = _ueSerial; if(!sn) return;
+  const raw = $("ue_u").value.trim();
+  const uUm = raw==="" ? null : parseFloat(raw);
+  if(raw!=="" && (!isFinite(uUm) || uUm<=0)){ toast("U는 0보다 큰 숫자여야 합니다"); return; }
+  const sel = $("ue_mk").value;
+  const off = (sel==="OFF");
+  const mk  = off ? null : (sel || null);
+  const d  = $("ue_date").value || null;
+  let led=null; TEAMS.forEach(t=>(DB[t]||[]).forEach(r=>{ if(String(r.serial||"").trim()===sn) led=r; }));
+  try{
+    await saveUnc({serial:sn, instrument_name: led?led.name:null, method_key:mk, judge_off:off,
+      u_mm: uUm==null ? null : uUm/1000,
+      u_raw: uUm==null ? null : `${uUm} µm (k=2)`, k:2,
+      cal_date:d, updated_at:new Date().toISOString()});
+    await loadUnc(); render();
+    $("uncEditMask").classList.remove("on");
+    toast("불확도를 수정했습니다");
+  }catch(e){ alert("수정 실패: "+e.message); }
+};
+
+$("ue_del").onclick = async ()=>{
+  const sn = _ueSerial; if(!sn) return;
+  if(!confirm(`${sn}의 측정불확도 기록을 삭제할까요?\n(대장의 계측기 자체는 그대로 남습니다)`)) return;
+  try{
+    const res = await fetch(`${UNC_URL}/rest/v1/qc_instrument_uncertainty?serial=eq.${encodeURIComponent(sn)}`,
+      {method:"DELETE", headers:{apikey:UNC_KEY, Authorization:"Bearer "+UNC_KEY}});
+    if(!res.ok) throw new Error(await res.text());
+    await loadUnc(); render();
+    $("uncEditMask").classList.remove("on");
+    toast("삭제했습니다");
+  }catch(e){ alert("삭제 실패: "+e.message); }
 };
 
 /* 최초 로드 시 불확도 병합 (대장 렌더 후) */
