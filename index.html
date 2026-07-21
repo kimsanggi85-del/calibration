@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트 v0.9.1 (불확도)</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.9.5 (불확도)</title>
 <!-- ============================================================
   변경 이력
   v0.1 (오현민) : 입력칸 datalist 자동완성.
@@ -14,6 +14,19 @@
   v0.7.6(오현민) : OCR 원본 디버그 영역을 스캔 순서(파일·페이지)로 정렬, 블록마다
                  복사 버튼 추가, 표의 기기번호를 클릭하면 해당 원본 위치로 이동.
                  (100페이지 이상 대량 배치에서 수동 확인/수정 편의를 위함)
+  v0.9.5(오현민) : 계측기 수정 모달에서 ① 주기를 바꿔도 차기 검교정일이 안 따라가던 문제
+                 수정(광조도계 1년으로 바꿔도 차기 2027 그대로 저장됨). ② 현 교정일 변경 시
+                 차기일이 주기와 무관하게 항상 +1년으로 계산되던 문제 수정(2년 주기 오류).
+  v0.9.4(오현민) : 같은 대장 기기로 매칭된 성적서를 한 줄로 병합. 저울 성적서는 U표가 없어
+                 1p·2p가 서로 다른 기기번호로 인식돼(CQE66 → '00666'/'CQEB6') 두 줄로
+                 남던 문제 — 대장 기기가 곧 정답 키이므로 serial 기준으로 합침.
+  v0.9.3(오현민) : 인식 표 안에서 값을 고치면 펴놨던 접이식('저장 대상 아님', 'OCR 원본')이
+                 도로 닫히던 문제 수정 — 재렌더 전 열림 상태를 기억했다가 복원.
+  v0.9.2(오현민) : ① 기기번호에 하이픈 허용(로크웰 '11-K1574' 형식). ② 폴백이 로크웰
+                 성적서의 '* 인덴터 : 101874'(압자 부속) 줄을 기기번호로 오인하던 문제
+                 수정 — 인덴터·표준편 등 부속 라벨 배제. ③ 인식 표를 둘로 분리: 저장 대상
+                 (대장 길이 계측기)만 본 표에, 비길이·%단위·대장에 없는 건은 접이식으로.
+                 저울처럼 낱장으로 잡혀 같은 기기가 여러 줄 뜨던 혼란(CQE66) 정리.
   v0.9.1(오현민) : «판정 안 함»을 골라도 판정이 그대로 남던 문제 수정. method_key만 비우면
                  guessMethod가 품명 보고 종류를 되살려서 판정이 계속됐음 — judge_off 플래그
                  (신규 컬럼)로 '판정하지 않기로 정함'을 명시적으로 구분.
@@ -255,7 +268,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.1</span></h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.5</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -867,11 +880,20 @@ $("btnCancel").onclick=closeModal; $("scrim").onclick=e=>{if(e.target.id==="scri
 $("btnXlsx").onclick=exportXlsx; $("btnExport").onclick=exportJson;
 $("btnPrint").onclick=()=>window.print(); $("btnReset").onclick=resetAll;
 $("q").oninput=e=>{curQuery=e.target.value;render();};
-/* 현 검교정일자 입력/변경 → 차기 검교정일자 자동 +1년 (2년 주기는 이후 직접 수정) */
-$("f_calib").addEventListener("change",()=>{
-  const c=$("f_calib").value;
-  if(c) $("f_next").value=addYears(c,1);
-});
+/* 현 검교정일자·주기 변경 → 차기 검교정일자 자동 재계산.
+   [v0.9.5] 두 가지 수정:
+     ① addYears 인자가 1로 고정돼 있어 2년 주기 기기의 현 교정일을 바꾸면 차기가 1년치로
+        잘못 계산됐다 → 실제 주기(f_cycle)를 쓴다.
+     ② 주기 드롭다운에 change 리스너가 없어, 주기를 바꿔도 차기일이 그대로였다
+        (광조도계를 1년으로 바꿔도 차기 2027 그대로 저장되던 문제) → 리스너 추가. */
+function syncNextFromCycle(){
+  const c = $("f_calib").value;
+  const cyc = Number($("f_cycle").value);
+  if(cyc===0) return;              // 참고용: 차기일 자동계산 안 함
+  if(c) $("f_next").value = addYears(c, cyc);
+}
+$("f_calib").addEventListener("change", syncNextFromCycle);
+$("f_cycle").addEventListener("change", syncNextFromCycle);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
 
 /* ============ 교정일 일괄수정 ============ */
@@ -1177,13 +1199,16 @@ function extractFields(t){
      → 콜론 자리에 올 수 있는 기호만 열거해 허용. 한글/영숫자는 넣지 말 것
        (넣으면 '기기명 : 디지털 게이지'의 값 앞부분을 구분자로 먹어치움). */
   const SEP = "[:：;©ⓒ⊙。·ㆍ．.,\\-~=*＊|!\\s]{0,8}";
-  let sn = t.match(new RegExp("기\\s*기\\s*번\\s*호\\s*" + SEP + "([A-Za-z0-9]{4,20})"));
+  /* [v0.9.2] 기기번호에 하이픈 허용. 로크웰 경도기 등은 '11-K1574' 형식이라 하이픈에서
+     끊기면 '11'만 잡혀 실패했음. 단 값은 영숫자로 시작·끝나야 한다(앞뒤 대시/구분자 배제). */
+  let sn = t.match(new RegExp("기\\s*기\\s*번\\s*호\\s*" + SEP + "([A-Za-z0-9][A-Za-z0-9\\-]{2,18}[A-Za-z0-9])"));
   if(!sn){
-    for(const m of t.matchAll(new RegExp("^[*＊]?\\s*(\\S{2,8})\\s*[:：©ⓒ]\\s*([A-Za-z0-9]{5,20})\\s*$","gm"))){
+    for(const m of t.matchAll(new RegExp("^[*＊]?\\s*(\\S{2,8})\\s*[:：©ⓒ]\\s*([A-Za-z0-9][A-Za-z0-9\\-]{3,18}[A-Za-z0-9])\\s*$","gm"))){
       /* [v0.7.9] 폴백은 '기기번호' 라벨이 깨졌을 때만 쓰는 건데, 라벨을 안 보고 아무 줄이나
-         집어서 바로 위의 '* 제작회사 : Dasqua' 줄을 기기번호로 오인했음(GJ08906 2p 실측).
-         → 제작사 라벨/제작사명은 명시적으로 배제. */
-      if(/제작|세작|세삭|회사/.test(m[1])) continue;
+         집어서 '* 제작회사 : Dasqua' 줄을 기기번호로 오인했음(GJ08906 2p 실측).
+         [v0.9.2] 로크웰 성적서의 '* 인덴터 : 101874'(경도기 부속 압자) 줄도 마찬가지로
+         기기번호로 오인했음 → 제작사·인덴터 등 부속 라벨을 명시적으로 배제. */
+      if(/제작|세작|세삭|회사|인덴터|indenter|압자|부속|표준편|기준편/i.test(m[1])) continue;
       if(/^(mitutoyo|dasqua|kins|tecsis|\d{4})$/i.test(m[2])) continue;
       sn = [m[0], m[2]]; break;
     }
@@ -1441,6 +1466,11 @@ async function runUncOCR(files){
 function rebuildUncTable(){
   const prog=document.getElementById("uncProg"), out=document.getElementById("uncResult");
   const btnSave=document.getElementById("uncSave");
+  /* [v0.9.3] 재렌더는 out.innerHTML을 통째로 갈아끼우므로 <details>의 열림 상태가 날아간다.
+     인식 표 안에서 값을 고치면(updateUncField→여기 재호출) 펴놨던 '저장 대상 아님' 섹션이
+     도로 닫혀서 매번 다시 펴야 했음. 그리기 전에 상태를 기억했다가 복원한다. */
+  const sideWasOpen = !!(document.getElementById("uncSideDetails")||{}).open;
+  const dbgWasOpen  = !!(document.getElementById("uncDebugDetails")||{}).open;
   // 대장(serial)과 대조 → 판정 대상 아닌 성적서(저울·경도기 등)는 자동 제외
   /* [v0.8.4] 대장 조회는 팀 필터와 무관하게 전체에서 한다.
      allRows()는 화면의 팀 탭(curTeam)을 따르기 때문에, 특정 팀 탭을 켜둔 채 인식하면
@@ -1450,7 +1480,7 @@ function rebuildUncTable(){
     const s=String(r.serial||"").trim(); if(s) ledger[s]={...r,_team:t,_idx:i};
   }));
   const force = document.getElementById("uncForce").checked;
-  const rows = _uncRaw.map((c,idx)=>{
+  let rows = _uncRaw.map((c,idx)=>{
     const m = modeU(c.U);
     /* [v0.7.8] 수동으로 기기번호를 고쳤으면 그 값만 신뢰. 아니면 1p·2p 후보를 대장과 대조. */
     const cands = c.serial_manual ? [c.serial] : (c.cands && c.cands.length ? c.cands : [c.serial]);
@@ -1479,6 +1509,45 @@ function rebuildUncTable(){
     return {...c, idx, serial, typed, ledgerTypo, ocr_serial:c.serial, fixed, nonLen, u_um: uUm, raw: m?m.raw:{}, led, mk, autoMk, dec};
   });
 
+  /* [v0.9.4] 같은 대장 기기로 매칭된 성적서(cert)들을 한 줄로 합친다.
+     저울 성적서는 U표(교정결과 표)가 없어 1p·2p가 짝을 못 맞추고, OCR이 1p·2p를 서로 다른
+     기기번호로 읽어(예: CQE66 → 1p '00666' / 2p 'CQEB6') 별개 레코드가 됐다. 둘 다 대장의
+     같은 기기(CQE66)에 붙지만 레코드가 나뉜 채라 표에 두 줄로 남았다. 대장 기기가 정해지면
+     그게 곧 정답 키이므로 serial 기준으로 병합한다.
+     · U는 두 조각의 값을 합쳐 다시 최빈값(대개 한쪽만 값이 있다)
+     · 교정일·기기명은 먼저 인식된 것 우선, 원본 텍스트(dump)는 이어붙여 추적 유지
+     대장에 못 붙은 건(led 없음)은 합칠 키가 없으니 그대로 둔다. */
+  const merged = new Map(); const passthru = [];
+  rows.forEach(r=>{
+    if(!r.led){ passthru.push(r); return; }
+    const key = r.serial;
+    const g = merged.get(key);
+    if(!g){ merged.set(key, {...r}); }
+    else {
+      // U 원시값 병합 후 재대표(대개 한쪽 페이지에만 U가 있다)
+      const pool = [];
+      const push = raw => Object.entries(raw||{}).forEach(([v,n])=>{ for(let i=0;i<n;i++) pool.push(v); });
+      push(g.raw); push(r.raw);
+      const mm = pool.length ? modeU(pool) : null;
+      if(mm) g.raw = mm.raw;
+      if(g.u_override==null){
+        if(g.u_um==null && r.u_um!=null) g.u_um = r.u_um;
+        else if(mm) g.u_um = mm.um;
+      }
+      if(!g.cal_date && r.cal_date) g.cal_date = r.cal_date;
+      if(!g.name && r.name) g.name = r.name;
+      g.dump  = [...(g.dump||[]), ...(r.dump||[])];
+      g.pages = (g.pages||0) + (r.pages||0);
+      g.merged_count = (g.merged_count||1) + 1;
+    }
+  });
+  // 병합으로 U·교정일이 바뀌었을 수 있으니 저장 판정을 다시 계산
+  merged.forEach(g=>{
+    g.dec = (g.led && g.u_um!=null && !g.u_pct && !g.nonLen)
+              ? saveDecision(g.serial, g.cal_date, force) : {save:false, why:""};
+  });
+  rows = [...merged.values(), ...passthru].sort((a,b)=>(a.idx??0)-(b.idx??0));
+
   /* [v0.8.6] 배치 다수 교정일로 교차검증.
      한 번에 스캔한 성적서는 대개 같은 날 교정된 것들이라, 다수값이 사실상 정답 역할을 한다.
      다만 '전부 같은 날'은 아니다 — 실측 배치에도 07-06(우리 것)과 07-03(잘못 배송된
@@ -1502,16 +1571,36 @@ function rebuildUncTable(){
   });
 
   _uncFound = rows.filter(r=>r.led && r.u_um!=null && r.dec.save);
-  const skipped = rows.filter(r=>r.led && r.u_um!=null && !r.dec.save).length;
+  const dateSkip = rows.filter(r=>r.led && !r.nonLen && !r.u_pct && r.u_um!=null && !r.dec.save).length;
+  const notTarget = rows.filter(r=>!(r.led && !r.nonLen && !r.u_pct)).length;
   prog.innerHTML = `완료 — 성적서 <b>${rows.length}</b>건 인식 · 저장 대상 <b>${_uncFound.length}</b>건`
-                 + (skipped?` · 스킵 <b>${skipped}</b>건(교정일 기준)`:"");
+                 + (dateSkip?` · 교정일 스킵 <b>${dateSkip}</b>건`:"")
+                 + (notTarget?` · 저장 대상 아님 <b>${notTarget}</b>건`:"");
+  /* [v0.9.2] 표를 둘로 나눈다.
+     저장/판정 대상(대장에 있는 길이 계측기)만 위쪽 본 표에 두고, 애초에 저장 대상이 아닌 것
+     (저울·경도기·압력계 등 비길이, %단위, 대장에 없는 기기)은 아래 접이식으로 내린다.
+     저울 성적서처럼 U표가 없어 페이지가 낱장으로 잡히면 같은 기기가 여러 줄로 뜨는데,
+     어차피 저장도 안 하는 것들이 본 표를 어지럽히던 문제(CQE66 중복 등)를 정리하기 위함. */
+  const isTarget = r => r.led && !r.nonLen && !r.u_pct;
+  const mainRows = rows.filter(isTarget);
+  const sideRows = rows.filter(r=>!isTarget(r));
+
   out.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12px">
     <thead><tr style="background:#f7f9fb">
       <th style="padding:6px;text-align:left">기기번호</th><th style="padding:6px;text-align:left">대장 품명</th>
       <th style="padding:6px">교정일</th><th style="padding:6px">U(㎛)</th><th style="padding:6px">종류</th>
       <th style="padding:6px">TAR</th><th style="padding:6px">판정</th><th style="padding:6px">저장</th>
       <th style="padding:6px;text-align:left">비고</th>
-    </tr></thead><tbody>` + rows.map(r=>{
+    </tr></thead><tbody>` + mainRows.map(renderUncRow).join("") + `</tbody></table>`;
+
+  if(sideRows.length){
+    out.innerHTML += `<details id="uncSideDetails" ${sideWasOpen?"open":""} style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--ink2)">
+        저장 대상이 아닌 성적서 ${sideRows.length}건 (저울·경도기·압력계 등 비길이 계측기, 대장에 없는 기기) — 펼쳐서 확인</summary>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px"><tbody>`
+      + sideRows.map(renderUncRow).join("") + `</tbody></table></details>`;
+  }
+
+  function renderUncRow(r){
       let tar="—", jd="—", note="", color="", sv="—";
       if(!r.led){ note="대장에 없는 기기번호 → 저장 안 함"; color="color:#92400e"; }
       else if(r.u_pct){ note="측정불확도가 %(상대값)로 표기된 성적서 → 저장 안 함 · 길이 단위가 아니라 TAR 판정·DB 저장 대상이 아님(성적서 원본으로 보관)"; color="color:var(--ink3)"; }
@@ -1593,7 +1682,7 @@ function rebuildUncTable(){
         <td style="padding:6px;text-align:center">${jd}</td>
         <td style="padding:6px;text-align:center">${sv}</td>
         <td style="padding:6px;font-size:11px">${note}</td></tr>`;
-    }).join("") + `</tbody></table>`;
+    }
 
   /* [v0.7.6] OCR 원본 디버그 영역 개편:
      1) 스캔 파일 순서(fi, p) 그대로 정렬 — 표에서 문제 있는 행을 찾으면 바로 스캔 순서상
@@ -1606,7 +1695,7 @@ function rebuildUncTable(){
   _uncOrphan.forEach(o=>debugItems.push({...o, serial:null}));
   debugItems.sort((a,b)=> a.fi-b.fi || a.p-b.p);
 
-  out.innerHTML += `<details style="margin-top:10px"><summary style="cursor:pointer;font-size:11px;color:var(--ink3)">
+  out.innerHTML += `<details id="uncDebugDetails" ${dbgWasOpen?"open":""} style="margin-top:10px"><summary style="cursor:pointer;font-size:11px;color:var(--ink3)">
          OCR 원본 텍스트 보기 (스캔 순서, 인식이 이상할 때 원인 확인용)</summary>
        <div style="max-height:40vh;overflow:auto;background:#0f172a;color:#cbd5e1;padding:8px;border-radius:6px;margin-top:6px">`
     + debugItems.map((d,i)=>{
