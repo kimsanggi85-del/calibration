@@ -53,6 +53,13 @@
   ALERT_DAYS(기본30) / SMTP_PORT(465 SSL, 587 STARTTLS) / SEND_WHEN_EMPTY=1
   발송 빈도 줄이려면 워크플로 cron 을 주1회(0 23 * * 0)로.
 
+[소재불명 제외] (v0.9.7, 오현민)
+  웹 관리대장에서 «소재불명» 이력(발견일 없음)이 걸린 계측기는 알림에서 뺀다.
+  이력은 오현민 Supabase(qc_instrument_history)에 있어 여기서 따로 읽는다.
+  ※ 이력 조회가 실패하면 제외 없이 종전대로 전부 발송한다(fail-open).
+    — 소재불명 건이 한 번 더 뜨는 건 괜찮지만, 알림이 빠지는 건 안 되기 때문.
+    (대장 조회 실패 시 '발송 중단'과 방향이 반대인 것은 의도된 것)
+
 [로컬 테스트] (메일 실제 발송)
   set SMTP_USER / SMTP_PASS / MAIL_TO 환경변수 후  python notify.py
 ================================================================================
@@ -92,6 +99,30 @@ def load_from_supabase():
         raise RuntimeError("kv_store 에 '%s' 키가 없음" % SUPA_DATAKEY)
     v = rows[0].get("value")
     return json.loads(v) if isinstance(v, str) else v
+
+
+# ---- 이동·수리·소재불명 이력 (오현민 Supabase, 웹 관리대장 v0.9.7) ------------
+HIST_URL = os.getenv("HIST_URL", "https://trhjeongphtendkounig.supabase.co")
+HIST_KEY = os.getenv("HIST_KEY", "sb_publishable_B6mrGhmPO7XrCzVijyDlhA_Jo-Mhnyk")
+
+
+def load_lost_serials():
+    """발견일(end_date)이 비어 있는 '소재불명' 이력의 기기번호 집합.
+       실패하면 None → 호출부에서 제외 없이 진행(fail-open)."""
+    q = "select=serial&event_type=%s&end_date=is.null" % urllib.parse.quote("eq.소재불명")
+    url = "%s/rest/v1/qc_instrument_history?%s" % (HIST_URL.rstrip("/"), q)
+    req = urllib.request.Request(url, headers={
+        "apikey": HIST_KEY,
+        "Authorization": "Bearer " + HIST_KEY,
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            rows = json.load(r)
+        return {str(x.get("serial") or "").strip() for x in rows if x.get("serial")}
+    except Exception as e:
+        print("※ 소재불명 이력 조회 실패 → 제외 없이 전부 발송: %s" % e)
+        return None
 
 
 def load_data():
@@ -137,10 +168,16 @@ def parse_d(s):
 def collect():
     db = load_data()
     today = datetime.now(KST).date()        # KST 기준 (UTC면 하루 밀림)
+    lost = load_lost_serials()              # None = 조회 실패
+    lost_hit = []                           # 이번에 실제로 제외된 계측기
     rows = []
     for team, items in db.items():
         for r in items:
             if r.get("disposal"):           # 폐기 제외
+                continue
+            sn = str(r.get("serial") or "").strip()
+            if lost and sn in lost:         # 소재불명 제외 (웹페이지와 동일)
+                lost_hit.append("%s %s(%s)" % (team, r.get("name", ""), sn))
                 continue
             raw = r.get("cycle", 1)
             if raw is None or raw == "":    # 미설정은 1년으로 간주
@@ -158,7 +195,14 @@ def collect():
             if d <= ALERT_DAYS:             # 만료(음수) + 임박(<=기준일) 포함
                 rows.append({**r, "team": team, "next_d": nd, "days": d})
     rows.sort(key=lambda x: x["days"])       # 급한 순
-    return rows, today
+    if lost is None:
+        note = "※ 소재불명 이력 조회 실패 — 제외 없이 전체 대상으로 발송됨"
+    elif lost_hit:
+        note = "소재불명으로 제외된 계측기 %d대: %s" % (len(lost_hit), ", ".join(lost_hit))
+    else:
+        note = ""
+    print(note or "소재불명 제외 대상 없음")
+    return rows, today, note
 
 
 def status(d):
@@ -173,7 +217,7 @@ def status(d):
     return ("정상", "#2e7d46", "#eaf6ee", "D-%d" % d)
 
 
-def build_html(rows, today):
+def build_html(rows, today, note=""):
     exp = sum(1 for r in rows if r["days"] < 0)
     soon = sum(1 for r in rows if 0 <= r["days"] <= ALERT_DAYS)
     td = "padding:8px 10px;border-bottom:1px solid #eef2f6;font-size:12px"
@@ -224,12 +268,13 @@ def build_html(rows, today):
         '<table style="border-collapse:collapse;width:100%%"><thead>'
         '<tr style="background:#f7f9fb">%s</tr></thead><tbody>%s</tbody></table></div>'
         '<div style="font-size:11px;color:#8a94a6;margin-top:12px;font-family:monospace">'
-        '본 메일은 검교정 관리대장에서 매일 자동 발송됩니다.</div></div></body></html>'
-        % (ALERT_DAYS, today.strftime("%Y.%m.%d"), exp, soon, head, "".join(trs)))
+        '본 메일은 검교정 관리대장에서 매일 자동 발송됩니다.%s</div></div></body></html>'
+        % (ALERT_DAYS, today.strftime("%Y.%m.%d"), exp, soon, head, "".join(trs),
+           ("<br>" + note.replace("&", "&amp;").replace("<", "&lt;")) if note else ""))
 
 
 def main():
-    rows, today = collect()
+    rows, today, note = collect()
     send_empty = os.getenv("SEND_WHEN_EMPTY", "0") == "1"
     if not rows and not send_empty:
         print("임박/만료 대상 없음 — 메일 미발송")
@@ -251,7 +296,7 @@ def main():
         exp = sum(1 for r in rows if r["days"] < 0)
         soon = len(rows) - exp
         subj = "[검교정 알림] 임박 %d건 / 만료 %d건 (%s)" % (soon, exp, today.strftime("%m.%d"))
-        html = build_html(rows, today)
+        html = build_html(rows, today, note)
     else:
         subj = "[검교정 알림] 임박/만료 계측기 없음 (%s)" % today.strftime("%m.%d")
         html = ("<p style='font-family:sans-serif'>%s 기준 %d일 이내 검교정 대상이 없습니다.</p>"

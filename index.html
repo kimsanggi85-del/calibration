@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트 v0.9.5 (불확도)</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.9.7 (소재불명)</title>
 <!-- ============================================================
   변경 이력
   v0.1 (오현민) : 입력칸 datalist 자동완성.
@@ -14,6 +14,18 @@
   v0.7.6(오현민) : OCR 원본 디버그 영역을 스캔 순서(파일·페이지)로 정렬, 블록마다
                  복사 버튼 추가, 표의 기기번호를 클릭하면 해당 원본 위치로 이동.
                  (100페이지 이상 대량 배치에서 수동 확인/수정 편의를 위함)
+  v0.9.7(오현민) : 소재불명 이력 추가. 교정 때 실물을 못 찾은 계측기를 대장에서 지우지 않고
+                 이력(시계 버튼)에 «소재불명»으로 남긴다. 발견일이 비어 있는 동안은 상태가
+                 «소재불명»으로 표시되고 만료 판정·알림 메일(이 페이지·notify.py 모두)에서
+                 제외. 찾으면 발견일을 채우면 원래 상태로 복귀. 이력 로드 실패 시에는 제외
+                 없이 종전대로 전부 알림(fail-open). SQL: event_type 허용값에 '소재불명' 추가.
+  v0.9.6(오현민) : 계측기 이동·수리 이력 관리 추가. 계측기 수정 모달에서 부서/현재위치/
+                 담당자를 바꿔 저장하면 변경을 감지해 사유·일자를 묻고 이동 이력을 남긴다
+                 (오타 수정처럼 이력이 필요 없을 땐 «이력 없이 저장»). 수리는 표의 이력
+                 버튼에서 반출·완료를 따로 등록. 이력은 불확도와 같은 오현민 Supabase에
+                 serial 키로 저장 — 대장(calib:data) 스키마·데이터는 그대로라 notify.py
+                 자동 알림메일에 영향 없음. 기존 함수는 고치지 않고 감싸는 방식(래핑)이라
+                 v0.9.5 코드 본문은 그대로 남아 있음.
   v0.9.5(오현민) : 계측기 수정 모달에서 ① 주기를 바꿔도 차기 검교정일이 안 따라가던 문제
                  수정(광조도계 1년으로 바꿔도 차기 2027 그대로 저장됨). ② 현 교정일 변경 시
                  차기일이 주기와 무관하게 항상 +1년으로 계산되던 문제 수정(2년 주기 오류).
@@ -268,7 +280,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.5</span></h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.7</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -1870,6 +1882,435 @@ $("ue_del").onclick = async ()=>{
 
 /* 최초 로드 시 불확도 병합 (대장 렌더 후) */
 loadUnc().then(()=>render());
+</script>
+
+<!-- ══════════════ 이동 사유 입력 모달 (v0.9.6) ══════════════ -->
+<div class="scrim" id="movMask">
+  <div class="modal" style="max-width:460px">
+    <h3>이동 이력 남기기</h3>
+    <div style="padding:16px 22px 4px">
+      <div style="font-size:12px;color:var(--ink2);line-height:1.6;margin-bottom:12px">
+        <b id="mv_name">—</b><br>
+        <span class="mono" style="font-size:11px;color:var(--ink3)" id="mv_serial">—</span>
+      </div>
+      <div id="mv_diff" style="font-size:12px;line-height:1.9;background:var(--bg2,#f7f9fb);
+           border:1px solid #e2e7ee;border-radius:8px;padding:10px 12px;margin-bottom:12px"></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <div class="fld" style="flex:1;min-width:130px"><label>이동일자</label>
+          <input id="mv_date" type="date"></div>
+        <div class="fld" style="flex:1;min-width:130px"><label>기록자</label>
+          <input id="mv_by" placeholder="예: 오현민"></div>
+      </div>
+      <div class="fld full" style="margin-top:10px"><label>사 유</label>
+        <input id="mv_reason" list="dl_movreason" autocomplete="off"
+               placeholder="예: 46호기 설비 이설 / 담당자 변경 / 수리 반출"></div>
+      <datalist id="dl_movreason">
+        <option value="설비 이설"><option value="담당자 변경"><option value="부서 이관">
+        <option value="수리 반출"><option value="수리 복귀"><option value="여분 불출">
+      </datalist>
+      <p style="font-size:11px;color:var(--ink3);line-height:1.6;margin:12px 0 4px">
+        · 대장은 어느 쪽을 눌러도 저장됩니다. 이력만 남기느냐 마느냐의 차이입니다.<br>
+        · 오타 수정처럼 실제로 옮긴 게 아니면 «이력 없이 저장»을 누르세요.
+      </p>
+    </div>
+    <div class="mfoot">
+      <button class="btn" id="mv_cancel">취소</button>
+      <div class="right">
+        <button class="btn" id="mv_skip">이력 없이 저장</button>
+        <button class="btn primary" id="mv_save">이력 남기고 저장</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ 이력 타임라인 · 수리 등록 모달 (v0.9.6) ══════════════ -->
+<div class="scrim" id="histMask">
+  <div class="modal" style="max-width:720px">
+    <h3>이동 · 수리 이력</h3>
+    <div style="padding:14px 22px 4px">
+      <div style="font-size:12px;color:var(--ink2);line-height:1.6;margin-bottom:10px">
+        <b id="h_name">—</b><br>
+        <span class="mono" style="font-size:11px;color:var(--ink3)" id="h_serial">—</span>
+      </div>
+      <div id="h_list" style="max-height:46vh;overflow:auto;border:1px solid #e2e7ee;border-radius:8px"></div>
+
+      <div id="h_form" style="border:1px solid #e2e7ee;border-radius:8px;padding:12px 14px;margin-top:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <b style="font-size:12.5px" id="h_ftitle">이력 등록</b>
+            <select id="h_type" style="font-size:12px;padding:3px 6px">
+              <option value="수리">수리</option>
+              <option value="소재불명">소재불명</option>
+              <option value="기타">기타</option>
+            </select>
+          </div>
+          <button class="btn" id="h_fnew" style="font-size:11px;padding:4px 9px;display:none">새로 등록</button>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="fld" style="flex:1;min-width:120px"><label id="h_lbl_date">반출·발생일</label>
+            <input id="h_date" type="date"></div>
+          <div class="fld" style="flex:1;min-width:120px"><label id="h_lbl_end">완료·복귀일</label>
+            <input id="h_end" type="date" placeholder="비우면 진행중"></div>
+          <div class="fld h-rep" style="flex:1;min-width:120px"><label>수리업체</label>
+            <input id="h_vendor" list="dl_vendor" autocomplete="off"></div>
+          <div class="fld h-rep" style="flex:1;min-width:110px"><label>수리비(원)</label>
+            <input id="h_cost" type="number" step="1000" placeholder="선택"></div>
+          <div class="fld" style="flex:1;min-width:110px"><label>결 과</label>
+            <select id="h_result">
+              <option value="">— (진행중)</option>
+              <option value="정상">정상</option>
+              <option value="수리불가">수리불가</option>
+              <option value="폐기">폐기</option>
+            </select></div>
+          <div class="fld h-rep" style="flex:1;min-width:110px"><label>수리 후 재교정</label>
+            <select id="h_recal">
+              <option value="">—</option>
+              <option value="1">완료</option>
+              <option value="0">미실시</option>
+            </select></div>
+          <div class="fld" style="flex:1;min-width:110px"><label>기록자</label>
+            <input id="h_by"></div>
+        </div>
+        <datalist id="dl_vendor"></datalist>
+        <div class="fld full" style="margin-top:10px"><label id="h_lbl_reason">증상 / 사유</label>
+          <input id="h_reason" placeholder="예: 0점 안 맞음, 조우 유격"></div>
+        <div class="fld full" style="margin-top:10px"><label>메 모</label>
+          <input id="h_memo"></div>
+        <p style="font-size:11px;color:var(--ink3);line-height:1.6;margin:10px 0 0">
+          · 완료일(발견일)을 비우면 «수리중»/«소재불명»으로 표시되고, 표의 이력 버튼에 점이 붙습니다.<br>
+          · «소재불명» 기간에는 만료 판정·알림 메일에서 제외됩니다. 계측기는 대장에서 지우지 마세요.<br>
+          · 이동은 여기가 아니라 연필(수정)에서 위치·담당자를 바꾸면 자동 기록됩니다.<br>
+          · 여기서 쓰는 건 이력 DB뿐이고, 대장(위치·담당자·교정일)은 바뀌지 않습니다.
+        </p>
+      </div>
+    </div>
+    <div class="mfoot">
+      <button class="btn" id="h_close">닫기</button>
+      <div class="right">
+        <button class="btn primary" id="h_save">이력 저장</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+.b-lost{background:#f3e8ff;color:#7c3aed} .b-lost .d{background:#7c3aed}
+</style>
+<script>
+/* ══════════════ 이동·수리 이력 모듈 v0.9.6 ══════════════
+   설계 원칙 (불확도 모듈과 동일):
+   - 대장(calib:data)은 과장님 Supabase 그대로. 스키마·데이터 손 안 댐
+     → notify.py 메일 알림 정상 동작
+   - 이력은 오현민 Supabase의 qc_instrument_history 에 serial 키로 저장
+   - v0.9.5 까지의 함수는 고치지 않고 감싸는(래핑) 방식으로만 붙인다
+     → 이 블록을 통째로 지우면 v0.9.5 동작으로 되돌아감
+   ※ 이력 기록은 사무실 PC에서 관리자가 입력하는 용도다. 현장 입력을 전제하지 않는다.
+──────────────────────────────────────────────────── */
+const HIST_TABLE = "qc_instrument_history";
+let HIST = {};                       // serial → [row, ...] (최신순)
+const HIST_H = {apikey:UNC_KEY, Authorization:"Bearer "+UNC_KEY};
+
+async function loadHist(){
+  try{
+    const res = await fetch(`${UNC_URL}/rest/v1/${HIST_TABLE}?select=*&order=event_date.desc,id.desc`,
+                            {headers:HIST_H});
+    if(!res.ok) throw new Error(await res.text());
+    HIST = {};
+    (await res.json()).forEach(x=>{
+      const k = String(x.serial||"").trim();
+      (HIST[k] = HIST[k] || []).push(x);
+    });
+    return true;
+  }catch(e){ console.warn("이력 로드 실패(대장은 정상):", e); return false; }
+}
+async function histWrite(method, rec, id){
+  const url = id ? `${UNC_URL}/rest/v1/${HIST_TABLE}?id=eq.${id}`
+                 : `${UNC_URL}/rest/v1/${HIST_TABLE}`;
+  const res = await fetch(url, {method,
+    headers:{...HIST_H, "Content-Type":"application/json", Prefer:"return=minimal"},
+    body: rec ? JSON.stringify(rec) : undefined});
+  if(!res.ok) throw new Error(await res.text());
+}
+const histInsert = rec => histWrite("POST", rec);
+const histUpdate = (id,rec) => histWrite("PATCH", rec, id);
+const histDelete = id => histWrite("DELETE", null, id);
+
+/* 수리중(완료일 없는 수리) 여부 */
+function repairOpen(sn){
+  return (HIST[sn]||[]).some(h=>h.event_type==="수리" && !h.end_date);
+}
+/* [v0.9.7] 소재불명(발견일 없는 소재불명) 여부 */
+function lostOpen(sn){
+  sn = String(sn||"").trim();
+  return !!sn && (HIST[sn]||[]).some(h=>h.event_type==="소재불명" && !h.end_date);
+}
+
+/* [v0.9.7] 소재불명 기간엔 만료 판정·알림 대상에서 뺀다.
+   statusOf / imminentRows / sendMail 을 고치지 않고 감싸기만 한다.
+   ※ 이력 로드가 실패하면 HIST가 비어 있어 종전대로 전부 알림(fail-open).
+     알림이 빠지는 것보다 소재불명 건이 한 번 더 뜨는 게 낫다. */
+const _statusOfBase = statusOf;
+statusOf = function(rec){
+  if(!rec.disposal && lostOpen(rec.serial))
+    return {k:"lost", cls:"b-lost", label:"소재불명", d:null};
+  return _statusOfBase(rec);
+};
+const _imminentBase = imminentRows;
+imminentRows = function(days){
+  return _imminentBase(days).filter(r=>!lostOpen(r.serial));
+};
+/* 자동 메일이 이력보다 먼저 판단하지 않도록, 발송 직전에 이력 로드를 기다린다 */
+let _histReady = null;
+const _sendMailBase = sendMail;
+sendMail = async function(isTest){
+  try{ if(_histReady) await _histReady; }catch(e){}
+  return _sendMailBase(isTest);
+};
+
+/* ---------- 표에 이력 버튼 주입 (renderRows 를 고치지 않기 위해 후처리) ---------- */
+function injectHistBtns(){
+  document.querySelectorAll("#rows tr").forEach(tr=>{
+    const tds = tr.children;
+    if(tds.length < 5 || tr.querySelector(".hbtn")) return;
+    const sn = (tds[3].textContent||"").trim();       // 4번째 = 기기번호
+    const name = (tds[1].childNodes[0]?.textContent||"").trim();
+    const act = tr.querySelector("td.act"); if(!act) return;
+    const n = (HIST[sn]||[]).length, lost = lostOpen(sn), open = repairOpen(sn) || lost;
+    const dot = lost ? "#7c3aed" : "#dc2626";
+    const b = document.createElement("button");
+    b.className = "ico hbtn";
+    b.title = lost ? "소재불명 · 이력" : open ? "수리중 · 이력" : (n ? `이력 ${n}건` : "이동/수리 이력");
+    b.style.cssText = "position:relative;margin-left:2px" + (open ? `;color:${dot}` : (n ? ";color:var(--accent)" : ""));
+    b.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`
+      + (open ? `<span style="position:absolute;top:1px;right:1px;width:6px;height:6px;border-radius:50%;background:${dot}"></span>` : "");
+    b.onclick = ()=> openHist(sn, name);
+    act.appendChild(b);
+  });
+}
+/* render 를 감싸서 매 렌더 후 버튼을 다시 붙인다 */
+const _renderBase = render;
+render = function(){ _renderBase(); try{ injectHistBtns(); }catch(e){ console.warn("hist inject", e); } };
+
+/* ---------- 이동 감지: 저장 버튼 가로채기 ---------- */
+let _movResolve = null;
+function askMove(info){
+  return new Promise(res=>{
+    _movResolve = res;
+    $("mv_name").textContent   = info.name || "(품명 없음)";
+    $("mv_serial").textContent = info.serial || "(기기번호 없음)";
+    $("mv_diff").innerHTML = info.rows.map(r=>
+      `<div><span style="color:var(--ink3);display:inline-block;min-width:62px">${r[0]}</span>
+       <span class="mono">${esc(r[1]||"—")}</span>
+       <span style="color:var(--ink3)"> → </span>
+       <b class="mono">${esc(r[2]||"—")}</b></div>`).join("");
+    $("mv_date").value   = todayISO();
+    $("mv_by").value     = localStorage.getItem("calib_hist_by") || "";
+    $("mv_reason").value = "";
+    $("movMask").classList.add("on");
+  });
+}
+function closeMov(ans){
+  $("movMask").classList.remove("on");
+  const r = _movResolve; _movResolve = null; if(r) r(ans);
+}
+$("mv_cancel").onclick = ()=>closeMov(null);
+$("mv_skip").onclick   = ()=>closeMov({save:false});
+$("mv_save").onclick   = ()=>{
+  const by = $("mv_by").value.trim();
+  if(by) localStorage.setItem("calib_hist_by", by);
+  closeMov({save:true, date:$("mv_date").value || todayISO(),
+            reason:$("mv_reason").value.trim(), by});
+};
+
+/* 기존 saveRec 은 그대로 두고, 그 앞단에서 이동 여부만 확인한다 */
+async function saveRecWithHist(){
+  const v = gather();
+  if(!v.name){ toast("품명을 입력하세요"); return; }
+  if(!editKey){ saveRec(); return; }                 // 신규 추가는 이력 대상 아님
+
+  const r = DB[editKey.team][editKey.idx];
+  const rows = [];
+  if(editKey.team !== v.team)          rows.push(["부서", editKey.team, v.team]);
+  if((r.loc||"")   !== (v.loc||""))    rows.push(["위치", r.loc, v.loc]);
+  if((r.owner||"") !== (v.owner||""))  rows.push(["담당자", r.owner, v.owner]);
+  if(!rows.length){ saveRec(); return; }             // 이동 아님 → 종전대로
+
+  const sn = String(v.serial||"").trim();
+  const ans = await askMove({name:v.name, serial:sn, rows});
+  if(!ans) return;                                   // 취소 → 대장도 저장 안 함
+
+  if(ans.save){
+    if(!sn){
+      alert("기기번호가 비어 있어 이력을 남길 수 없습니다.\n대장만 저장합니다.");
+    }else{
+      try{
+        await histInsert({serial:sn, event_type:"이동", event_date:ans.date,
+          from_team:editKey.team, to_team:v.team,
+          from_loc:r.loc||null,  to_loc:v.loc||null,
+          from_owner:r.owner||null, to_owner:v.owner||null,
+          reason:ans.reason||null, name_snap:r.name||null, created_by:ans.by||null});
+      }catch(e){
+        if(!confirm("이력 저장에 실패했습니다.\n"+e.message+"\n\n대장만 저장할까요?")) return;
+      }
+    }
+  }
+  saveRec();                                          // 대장 저장은 기존 경로 그대로
+  loadHist().then(()=>render());
+}
+$("btnSave").onclick = saveRecWithHist;
+
+/* ---------- 타임라인 · 수리 등록 ---------- */
+let _hSerial = null, _hName = "", _hEditId = null;
+const HTYPE_COLOR = {이동:"#2563eb", 수리:"#d97706", 소재불명:"#7c3aed", 기타:"#6b7280"};
+
+/* [v0.9.7] 유형에 따라 폼 라벨·필드 전환 */
+function hTypeSync(){
+  const t = $("h_type").value;
+  const rep = t === "수리";
+  document.querySelectorAll("#h_form .h-rep").forEach(el=>el.style.display = rep ? "" : "none");
+  $("h_lbl_date").textContent   = t==="소재불명" ? "미확인일(못 찾은 날)" : t==="수리" ? "반출·발생일" : "일자";
+  $("h_lbl_end").textContent    = t==="소재불명" ? "발견일" : t==="수리" ? "완료·복귀일" : "종료일";
+  $("h_lbl_reason").textContent = t==="소재불명" ? "경위" : t==="수리" ? "증상 / 사유" : "내용";
+  $("h_reason").placeholder     = t==="소재불명" ? "예: 정기 교정 수거 시 현장에서 못 찾음"
+                                : t==="수리" ? "예: 0점 안 맞음, 조우 유격" : "";
+}
+
+function openHist(sn, name){
+  _hSerial = sn; _hName = name; _hEditId = null;
+  $("h_name").textContent   = name || "(품명 없음)";
+  $("h_serial").textContent = sn || "(기기번호 없음)";
+  const vend = [...new Set(Object.values(HIST).flat().map(h=>h.vendor).filter(Boolean))];
+  $("dl_vendor").innerHTML = vend.map(v=>`<option value="${esc(v)}">`).join("");
+  hFormReset();
+  renderHistList();
+  $("histMask").classList.add("on");
+}
+function hFormReset(){
+  _hEditId = null;
+  $("h_ftitle").textContent = "이력 등록";
+  $("h_fnew").style.display = "none";
+  $("h_type").disabled = false; $("h_type").value = "수리"; hTypeSync();
+  $("h_date").value = todayISO(); $("h_end").value = "";
+  $("h_vendor").value = ""; $("h_cost").value = ""; $("h_result").value = "";
+  $("h_recal").value = ""; $("h_reason").value = ""; $("h_memo").value = "";
+  $("h_by").value = localStorage.getItem("calib_hist_by") || "";
+}
+function hFormLoad(h){
+  _hEditId = h.id;
+  $("h_ftitle").textContent = `이력 수정 · ${fmtD(h.event_date)}`;
+  $("h_fnew").style.display = "inline-flex";
+  /* 유형은 수정 중 못 바꾼다 (이동 이력은 선택지에 없으므로 임시로 넣어 표시) */
+  const sel = $("h_type");
+  if(![...sel.options].some(o=>o.value===h.event_type))
+    sel.add(new Option(h.event_type, h.event_type));
+  sel.value = h.event_type; sel.disabled = true; hTypeSync();
+  $("h_date").value = h.event_date || ""; $("h_end").value = h.end_date || "";
+  $("h_vendor").value = h.vendor || ""; $("h_cost").value = (h.cost??"");
+  $("h_result").value = h.result || ""; 
+  $("h_recal").value = h.recal_done===true ? "1" : (h.recal_done===false ? "0" : "");
+  $("h_reason").value = h.reason || ""; $("h_memo").value = h.memo || "";
+  $("h_by").value = h.created_by || "";
+}
+function renderHistList(){
+  const list = HIST[_hSerial] || [];
+  if(!list.length){
+    $("h_list").innerHTML = `<div style="padding:22px;text-align:center;color:var(--ink3);font-size:12px">
+      기록된 이력이 없습니다.</div>`;
+    return;
+  }
+  $("h_list").innerHTML = list.map(h=>{
+    const c = HTYPE_COLOR[h.event_type] || "#6b7280";
+    let body = "";
+    if(h.event_type === "이동"){
+      const seg = (lab,a,b)=> (a||b) && (a||"") !== (b||"")
+        ? `<div><span style="color:var(--ink3);min-width:52px;display:inline-block">${lab}</span>
+           <span class="mono">${esc(a||"—")}</span> → <b class="mono">${esc(b||"—")}</b></div>` : "";
+      body = seg("부서",h.from_team,h.to_team) + seg("위치",h.from_loc,h.to_loc) + seg("담당자",h.from_owner,h.to_owner);
+    }else if(h.event_type === "소재불명"){
+      body = h.end_date
+        ? `<div>발견 ${fmtD(h.end_date)}${h.result ? ` · ${esc(h.result)}` : ""}</div>`
+        : `<div><b style="color:#7c3aed">미발견</b> · 알림 제외 중</div>`;
+    }else if(h.event_type === "기타"){
+      body = h.end_date ? `<div>종료 ${fmtD(h.end_date)}</div>` : "";
+    }else{
+      const st = h.end_date ? `완료 ${fmtD(h.end_date)}` : `<b style="color:#dc2626">진행중</b>`;
+      body = `<div>${esc(h.vendor||"업체 미기재")} · ${st}`
+           + (h.result ? ` · ${esc(h.result)}` : "")
+           + (h.cost!=null ? ` · ${Number(h.cost).toLocaleString()}원` : "")
+           + (h.recal_done===true ? ` · 재교정 완료` : h.recal_done===false ? ` · <span style="color:#dc2626">재교정 미실시</span>` : "")
+           + `</div>`;
+    }
+    return `<div style="display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid #eef2f6;font-size:12px;line-height:1.7">
+      <div style="min-width:74px">
+        <div class="mono" style="font-weight:700">${fmtD(h.event_date)}</div>
+        <span class="bdg" style="background:${c}1a;color:${c};font-size:10.5px">${esc(h.event_type)}</span>
+      </div>
+      <div style="flex:1">
+        ${body}
+        ${h.reason ? `<div style="color:var(--ink2)">${esc(h.reason)}</div>` : ""}
+        ${h.memo ? `<div style="color:var(--ink3);font-size:11px">${esc(h.memo)}</div>` : ""}
+        ${h.created_by ? `<div style="color:var(--ink3);font-size:11px">기록 ${esc(h.created_by)}</div>` : ""}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <button class="btn h-ed" data-id="${h.id}" style="font-size:10.5px;padding:3px 8px">수정</button>
+        <button class="btn h-del" data-id="${h.id}" style="font-size:10.5px;padding:3px 8px;color:#dc2626;border-color:#fca5a5">삭제</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  $("h_list").querySelectorAll(".h-ed").forEach(b=>b.onclick=()=>{
+    const h = (HIST[_hSerial]||[]).find(x=>String(x.id)===b.dataset.id);
+    if(h) hFormLoad(h);
+  });
+  $("h_list").querySelectorAll(".h-del").forEach(b=>b.onclick=async ()=>{
+    if(!confirm("이 이력을 삭제할까요?")) return;
+    try{
+      await histDelete(b.dataset.id);
+      await loadHist(); renderHistList(); render(); hFormReset();
+      toast("이력을 삭제했습니다");
+    }catch(e){ alert("삭제 실패: "+e.message); }
+  });
+}
+$("h_fnew").onclick  = hFormReset;
+$("h_type").onchange = hTypeSync;
+$("h_close").onclick = ()=>$("histMask").classList.remove("on");
+$("histMask").onclick = e=>{ if(e.target.id==="histMask") $("histMask").classList.remove("on"); };
+$("movMask").onclick  = e=>{ if(e.target.id==="movMask") closeMov(null); };
+
+$("h_save").onclick = async ()=>{
+  if(!_hSerial){ alert("기기번호가 없는 계측기는 이력을 남길 수 없습니다."); return; }
+  const by = $("h_by").value.trim();
+  if(by) localStorage.setItem("calib_hist_by", by);
+  const rec = {
+    serial:_hSerial, event_type:$("h_type").value,
+    event_date: $("h_date").value || todayISO(),
+    end_date:   $("h_end").value || null,
+    vendor:     $("h_vendor").value.trim() || null,
+    cost:       $("h_cost").value === "" ? null : Number($("h_cost").value),
+    result:     $("h_result").value || null,
+    recal_done: $("h_recal").value === "" ? null : ($("h_recal").value === "1"),
+    reason:     $("h_reason").value.trim() || null,
+    memo:       $("h_memo").value.trim() || null,
+    name_snap:  _hName || null,
+    created_by: by || null
+  };
+  if(rec.event_type !== "수리"){ rec.vendor = null; rec.cost = null; rec.recal_done = null; }
+  try{
+    if(_hEditId){
+      /* 수정 모드에서는 이동 이력의 유형을 수리로 바꾸지 않는다 */
+      const cur = (HIST[_hSerial]||[]).find(x=>String(x.id)===String(_hEditId));
+      if(cur) rec.event_type = cur.event_type;
+      await histUpdate(_hEditId, rec);
+    }else{
+      await histInsert(rec);
+    }
+    await loadHist(); renderHistList(); render(); hFormReset();
+    toast(_hEditId ? "이력을 수정했습니다" : "이력을 등록했습니다");
+  }catch(e){ alert("저장 실패: "+e.message); }
+};
+
+/* 최초 로드 시 이력 병합 (자동 메일은 _histReady 를 기다린다) */
+_histReady = loadHist().then(()=>render());
 </script>
 </body>
 </html>
