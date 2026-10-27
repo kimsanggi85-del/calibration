@@ -79,8 +79,8 @@ KST = timezone(timedelta(hours=9))
 # ---- Supabase 접속값 (웹 관리대장 index.html 과 동일) ----------------------
 # anon(publishable) 키는 공개 전제로 설계된 키이며 RLS로 보호된다.
 # 이미 index.html(GitHub Pages)에 공개돼 있어 여기 두어도 보안 수준은 같다.
-SUPA_URL     = os.getenv("SUPA_URL",     "https://ebthltdmxpzlkfwvdloz.supabase.co")
-SUPA_KEY     = os.getenv("SUPA_KEY",     "sb_publishable_ZSgcZapb7cTgFezGmOV_ow_9MT15SnS")
+SUPA_URL     = os.getenv("SUPA_URL",     "https://omngtyewdaqpphnzeate.supabase.co")
+SUPA_KEY     = os.getenv("SUPA_KEY",     "sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D")
 SUPA_DATAKEY = os.getenv("SUPA_DATAKEY", "calib:data")
 
 
@@ -102,8 +102,8 @@ def load_from_supabase():
 
 
 # ---- 이동·수리·소재불명 이력 (오현민 Supabase, 웹 관리대장 v0.9.7) ------------
-HIST_URL = os.getenv("HIST_URL", "https://trhjeongphtendkounig.supabase.co")
-HIST_KEY = os.getenv("HIST_KEY", "sb_publishable_B6mrGhmPO7XrCzVijyDlhA_Jo-Mhnyk")
+HIST_URL = os.getenv("HIST_URL", "https://omngtyewdaqpphnzeate.supabase.co")
+HIST_KEY = os.getenv("HIST_KEY", "sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D")
 
 
 def load_lost_serials():

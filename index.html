@@ -466,8 +466,8 @@ const todayISO = ()=>{const d=new Date();return d.toISOString().slice(0,10)};
    아래 두 줄에 Supabase 정보를 붙여넣으면 자동 연동됩니다.
    (Supabase 대시보드 → Settings → API 에서 복사)
    anon key 는 공개돼도 되는 키라 여기 넣어도 안전합니다(RLS로 보호). */
-const SUPA_URL = "https://ebthltdmxpzlkfwvdloz.supabase.co";   // 예: https://abcd1234.supabase.co
-const SUPA_KEY = "sb_publishable_ZSgcZapb7cTgFezGmOV_ow_9MT15SnS";
+const SUPA_URL = "https://omngtyewdaqpphnzeate.supabase.co";   // 예: https://abcd1234.supabase.co
+const SUPA_KEY = "sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D";
 const SUPA_DATAKEY = "calib:data";
 
 /* ══════════════ 측정 불확도 모듈 v0.1 ══════════════
@@ -479,8 +479,8 @@ const SUPA_DATAKEY = "calib:data";
    - 두 곳을 읽어서 화면에서만 병합 표시
    ─ 판정: TAR = T(최소공차) ÷ U(확장불확도) ≥ 4 이면 적합
 ──────────────────────────────────────────────────── */
-const UNC_URL = "https://trhjeongphtendkounig.supabase.co";
-const UNC_KEY = "sb_publishable_B6mrGhmPO7XrCzVijyDlhA_Jo-Mhnyk";
+const UNC_URL = "https://omngtyewdaqpphnzeate.supabase.co";
+const UNC_KEY = "sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D";
 const TAR_MIN = 4;                    // TAR 합격 기준 (4:1 규칙)
 
 let UNC = {};    // serial → {u_mm, k, cal_date, method_key, cal_lab, u_raw}
