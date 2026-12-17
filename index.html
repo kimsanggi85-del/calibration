@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트 v0.9.7 (소재불명)</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.9.8 (연간 계획)</title>
 <!-- ============================================================
   변경 이력
   v0.1 (오현민) : 입력칸 datalist 자동완성.
@@ -14,6 +14,10 @@
   v0.7.6(오현민) : OCR 원본 디버그 영역을 스캔 순서(파일·페이지)로 정렬, 블록마다
                  복사 버튼 추가, 표의 기기번호를 클릭하면 해당 원본 위치로 이동.
                  (100페이지 이상 대량 배치에서 수동 확인/수정 편의를 위함)
+  v0.9.8        : 연간 검교정 계획(일정 + 대상 리스트) 화면 추가. «연간 계획» 버튼 → 연도 선택
+                 (기본 2027). 대장(calib:data)의 차기 검교정일로 자동 산출 — 폐기·참고용(주기 0)
+                 제외, 기한 경과·차기일 미입력·소재불명은 «확인 필요»로 따로 표시. 인쇄·CSV 지원.
+                 대장 데이터는 읽기만 하고 수정하지 않음.
   v0.9.7(오현민) : 소재불명 이력 추가. 교정 때 실물을 못 찾은 계측기를 대장에서 지우지 않고
                  이력(시계 버튼)에 «소재불명»으로 남긴다. 발견일이 비어 있는 동안은 상태가
                  «소재불명»으로 표시되고 만료 판정·알림 메일(이 페이지·notify.py 모두)에서
@@ -259,6 +263,33 @@ td.act{text-align:right;white-space:nowrap}
   .form{grid-template-columns:1fr}
   .search input{width:160px}
 }
+/* 연간 검교정 계획 */
+.plan-body{padding:16px 22px 20px;overflow-x:auto}
+.plan-cards{display:grid;gap:10px;margin-bottom:16px}
+.plan-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.plan-card .n{font-size:22px;font-weight:800;font-family:var(--mono)}
+.plan-card .l{font-size:11px;color:var(--ink2);font-weight:700}
+.plan-h{font-size:13px;font-weight:800;margin:18px 0 8px;color:var(--ink)}
+.plan-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.plan-tbl th,.plan-tbl td{border:1px solid var(--line);padding:5px 7px;text-align:center}
+.plan-tbl th{background:var(--accent-soft);color:var(--ink);font-weight:800;white-space:nowrap}
+.plan-tbl td{white-space:nowrap}
+.plan-tbl td.l{white-space:normal;min-width:90px}
+.plan-tbl td.l{text-align:left}
+.plan-tbl tr.sum td{font-weight:800;background:#f7f9fc}
+.plan-tbl td.hot{background:#fff3e0;font-weight:800}
+.plan-note{font-size:11px;color:var(--ink3);margin-top:6px}
+@media(max-width:900px){.plan-cards{grid-template-columns:repeat(2,1fr)!important}}
+@media print{
+  body.print-plan .wrap,body.print-plan .scrim:not(#planScrim),body.print-plan .toast{display:none!important}
+  body.print-plan #planScrim{position:static;display:block;background:#fff;padding:0;overflow:visible}
+  body.print-plan #planScrim .modal{max-width:none;box-shadow:none;border-radius:0}
+  body.print-plan .plan-noprint{display:none!important}
+  body.print-plan .plan-tbl{font-size:8.5px}
+  body.print-plan .plan-body{overflow:visible}
+  body.print-plan .plan-tbl tr{page-break-inside:avoid}
+}
+
 @media print{
   body{background:#fff}
   .toolbar,.kpi,.act,.ico,.foot .btn{display:none!important}
@@ -280,7 +311,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.7</span></h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.8</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -300,6 +331,7 @@ td.act{text-align:right;white-space:nowrap}
     <button class="btn" id="btnAdd"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>계측기 추가</button>
     <button class="btn" id="btnXlsx"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>엑셀</button>
     <button class="btn" id="btnPrint"><svg viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>인쇄</button>
+    <button class="btn" id="btnPlan" title="연간 검교정 일정 및 대상 리스트"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>연간 계획</button>
     <button class="btn" id="btnBulk"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>교정일 일괄수정</button>
     <button class="btn" id="btnUnc" title="교정성적서 PDF에서 측정불확도 자동 인식"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>불확도 성적서 인식</button>
     <button class="btn" id="btnMail"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" fill="none"/><path d="M22 6l-10 7L2 6"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>알림 메일</button>
@@ -422,6 +454,19 @@ td.act{text-align:right;white-space:nowrap}
 </div>
 
 <!-- 교정일 일괄수정 모달 -->
+<div class="scrim" id="planScrim">
+  <div class="modal" style="max-width:1240px">
+    <h3 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span id="planTitle">연간 검교정 계획</span>
+      <span style="flex:1"></span>
+      <select id="planYear" class="plan-noprint" style="font-size:13px;border:1px solid var(--line);border-radius:7px;padding:6px 8px"></select>
+      <button class="btn plan-noprint" id="planCsv">엑셀(CSV)</button>
+      <button class="btn plan-noprint" id="planPrint">인쇄</button>
+      <button class="btn plan-noprint" id="planClose">닫기</button>
+    </h3>
+    <div class="plan-body" id="planBody"></div>
+  </div>
+</div>
 <div class="scrim" id="bulkScrim">
   <div class="modal" style="max-width:760px">
     <h3>교정일 일괄수정</h3>
@@ -2311,6 +2356,89 @@ $("h_save").onclick = async ()=>{
 
 /* 최초 로드 시 이력 병합 (자동 메일은 _histReady 를 기다린다) */
 _histReady = loadHist().then(()=>render());
+
+/* ============================================================
+   v0.9.8 연간 검교정 계획 (일정 + 대상 리스트)
+   - 대장(DB)의 차기 검교정일(next)이 선택 연도에 있는 계측기 = 그 해 검교정 대상
+   - 폐기·참고용(주기 0) 제외. 기한 경과 / 차기일 미입력 / 소재불명은 «확인 필요»
+   - 읽기 전용: DB를 바꾸지 않는다.
+============================================================ */
+function planData(year){
+  const y0=`${year}-01-01`, y1=`${year}-12-31`;
+  const target=[], check=[];
+  TEAMS.forEach(t=>(DB[t]||[]).forEach((r,i)=>{
+    if(r.disposal) return;
+    const cyc=r.cycle??1; if(Number(cyc)===0) return;
+    const st=statusOf(r), row={...r,_team:t,_idx:i,_cyc:Number(cyc)};
+    if(st.k==="lost"){ check.push({...row,_why:"소재불명 (실물 확인 후 교정)"}); return; }
+    if(!r.next){ check.push({...row,_why:"차기 검교정일 미입력"}); return; }
+    if(r.next<y0){ check.push({...row,_why:`기한 경과 (${fmtD(r.next)}) — ${year}년 초 즉시 교정`}); return; }
+    if(r.next<=y1) target.push(row);
+  }));
+  const byDate=(a,b)=>(a.next||"").localeCompare(b.next||"")||TEAMS.indexOf(a._team)-TEAMS.indexOf(b._team)||(+a.no)-(+b.no);
+  target.sort(byDate); check.sort((a,b)=>TEAMS.indexOf(a._team)-TEAMS.indexOf(b._team)||(+a.no)-(+b.no));
+  return {target,check};
+}
+function planMinus(iso,days){const [y,m,d]=iso.split("-").map(Number);const dt=new Date(y,m-1,d-days);const p=x=>String(x).padStart(2,"0");return `${dt.getFullYear()}-${p(dt.getMonth()+1)}-${p(dt.getDate())}`;}
+function renderPlan(){
+  const year=+$("planYear").value, {target,check}=planData(year);
+  $("planTitle").textContent=`${year}년 검교정 일정 및 대상 리스트`;
+  const teamCnt=t=>target.filter(r=>r._team===t).length;
+  // 카드
+  let h=`<div class="plan-cards" style="grid-template-columns:repeat(${TEAMS.length+2},1fr)">
+    <div class="plan-card"><div class="n">${target.length}</div><div class="l">${year}년 검교정 대상 (대)</div></div>
+    ${TEAMS.map(t=>`<div class="plan-card"><div class="n">${teamCnt(t)}</div><div class="l">${esc(t)}</div></div>`).join("")}
+    <div class="plan-card"><div class="n" style="color:${check.length?'var(--c-exp)':'var(--ink)'}">${check.length}</div><div class="l">확인 필요 (대)</div></div>
+  </div>`;
+  // 월별 일정표
+  h+=`<div class="plan-h">① 월별 검교정 일정 (대상 수)</div><table class="plan-tbl"><tr><th>팀</th>${[...Array(12)].map((_,m)=>`<th>${m+1}월</th>`).join("")}<th>계</th></tr>`;
+  const mc=(rows,m)=>rows.filter(r=>+r.next.slice(5,7)===m+1).length;
+  TEAMS.forEach(t=>{const rs=target.filter(r=>r._team===t);
+    h+=`<tr><td class="l">${esc(t)}</td>${[...Array(12)].map((_,m)=>{const n=mc(rs,m);return `<td class="${n?'hot':''}">${n||''}</td>`}).join("")}<td><b>${rs.length}</b></td></tr>`;});
+  h+=`<tr class="sum"><td class="l">계</td>${[...Array(12)].map((_,m)=>`<td>${mc(target,m)||''}</td>`).join("")}<td>${target.length}</td></tr></table>`;
+  // 일자별 일정
+  const dates=[...new Set(target.map(r=>r.next))];
+  h+=`<div class="plan-h">② 일자별 검교정 일정</div><table class="plan-tbl"><tr><th>차기 검교정일 (기한)</th><th>준비 시작 (D-30)</th><th>대상 수</th>${TEAMS.map(t=>`<th>${esc(t)}</th>`).join("")}<th class="l">주요 품목</th></tr>`;
+  dates.forEach(d=>{const rs=target.filter(r=>r.next===d);
+    const names={};rs.forEach(r=>{const k=(r.name||"").replace(/\s+/g," ").trim();names[k]=(names[k]||0)+1;});
+    const top=Object.entries(names).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([n,c])=>`${esc(n)} ${c}`).join(", ")+(Object.keys(names).length>4?" 외":"");
+    h+=`<tr><td><b>${fmtD(d)}</b></td><td>${fmtD(planMinus(d,30))}</td><td><b>${rs.length}</b></td>${TEAMS.map(t=>`<td>${rs.filter(r=>r._team===t).length||''}</td>`).join("")}<td class="l">${top}</td></tr>`;});
+  if(!dates.length) h+=`<tr><td colspan="${4+TEAMS.length}">해당 연도 대상 없음</td></tr>`;
+  h+=`</table><div class="plan-note">※ 기한 = 대장의 차기 검교정일. 기한 전까지 교정을 마쳐야 하며, 알림 메일과 같은 기준(30일 전)으로 준비 시작일을 표시함.</div>`;
+  // 대상 리스트
+  const tr=(r,i,extra)=>`<tr><td>${i+1}</td><td>${esc(r._team)}</td><td>${esc(r.no)}</td><td class="l">${esc(r.name)}</td><td class="l">${esc(r.spec)}</td><td>${esc(r.maker)}</td><td>${esc(r.serial)}</td><td>${fmtD(r.calib)}</td><td>${r._cyc}년</td>${extra}<td>${esc(r.loc)}</td><td>${esc(r.owner)}</td><td class="l">${esc(r.remark)}</td></tr>`;
+  const head=x=>`<tr><th>No</th><th>팀</th><th>번호</th><th>품명</th><th>규격</th><th>제조회사</th><th>기기번호</th><th>현 검교정일</th><th>주기</th>${x}<th>현재위치</th><th>담당자</th><th>비고</th></tr>`;
+  h+=`<div class="plan-h">③ ${year}년 검교정 대상 리스트 (${target.length}대)</div><table class="plan-tbl">${head('<th>검교정 기한</th>')}`;
+  target.forEach((r,i)=>h+=tr(r,i,`<td><b>${fmtD(r.next)}</b></td>`));
+  h+=`</table>`;
+  h+=`<div class="plan-h">④ 확인 필요 (${check.length}대)</div>`;
+  if(check.length){h+=`<table class="plan-tbl">${head('<th>사유</th>')}`;check.forEach((r,i)=>h+=tr(r,i,`<td class="l" style="color:var(--c-exp)">${esc(r._why)}</td>`));h+=`</table>`;}
+  else h+=`<div class="plan-note">없음</div>`;
+  h+=`<div class="plan-note">※ 제외: 폐기, 참고용(주기 0 — 교정 대상 아님). 기준일 ${fmtD(todayISO())} 대장 데이터로 자동 산출 (대장을 고치면 이 계획도 바로 바뀜).</div>`;
+  $("planBody").innerHTML=h;
+}
+function openPlan(){
+  const cy=new Date().getFullYear(), def=Math.max(2027,cy);
+  $("planYear").innerHTML=[cy-1,cy,cy+1,cy+2].filter((v,i,a)=>a.indexOf(v)===i).concat(def>cy+2?[def]:[]).map(y=>`<option ${y===def?'selected':''}>${y}</option>`).join("");
+  renderPlan(); $("planScrim").classList.add("on");
+}
+function planCsv(){
+  const year=+$("planYear").value, {target,check}=planData(year);
+  const cell=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+  const head=["구분","팀","번호","품명","규격","제조회사","기기번호","현검교정일자","주기(년)","검교정기한","사유","현재위치","담당자","비고"];
+  const L=[head.join(",")];
+  target.forEach(r=>L.push([`${year} 대상`,r._team,r.no,r.name,r.spec,r.maker,r.serial,r.calib,r._cyc,r.next,"",r.loc,r.owner,r.remark].map(cell).join(",")));
+  check.forEach(r=>L.push(["확인 필요",r._team,r.no,r.name,r.spec,r.maker,r.serial,r.calib,r._cyc,r.next,r._why,r.loc,r.owner,r.remark].map(cell).join(",")));
+  dl(new Blob(["\ufeff"+L.join("\r\n")],{type:"text/csv;charset=utf-8"}),`${year}_검교정계획_대상리스트.csv`);
+  toast("계획을 엑셀(CSV)로 내보냈습니다");
+}
+$("btnPlan").onclick=openPlan;
+$("planYear").onchange=renderPlan;
+$("planCsv").onclick=planCsv;
+$("planClose").onclick=()=>$("planScrim").classList.remove("on");
+$("planScrim").onclick=e=>{if(e.target.id==="planScrim")$("planScrim").classList.remove("on");};
+$("planPrint").onclick=()=>{document.body.classList.add("print-plan");window.print();};
+window.addEventListener("afterprint",()=>document.body.classList.remove("print-plan"));
 </script>
 </body>
 </html>
