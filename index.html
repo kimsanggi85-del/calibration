@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>검교정 관리대장 | 계측기 리스트 v0.9.9 (연간 계획 바로가기)</title>
+<title>검교정 관리대장 | 계측기 리스트 v0.9.10 (여러 PC 저장 합치기)</title>
 <!-- ============================================================
   변경 이력
   v0.1 (오현민) : 입력칸 datalist 자동완성.
@@ -14,6 +14,12 @@
   v0.7.6(오현민) : OCR 원본 디버그 영역을 스캔 순서(파일·페이지)로 정렬, 블록마다
                  복사 버튼 추가, 표의 기기번호를 클릭하면 해당 원본 위치로 이동.
                  (100페이지 이상 대량 배치에서 수동 확인/수정 편의를 위함)
+  v0.9.10       : 여러 PC에서 함께 써도 서로 넣은 내용이 지워지지 않게 수정. 종전에는 저장할 때
+                 대장을 통째로 덮어써, 켜 둔 화면이 저장하면 그 사이 다른 PC가 고친 교정일·추가한
+                 계측기가 사라졌다. 이제 이 화면에서 바꾼 칸만 서버 최신본에 얹어 저장하고, 저장이
+                 겹치면 다시 읽어 합친다. 다른 PC가 바꾼 내용은 10분마다, 그리고 이 화면으로 돌아왔을
+                 때 받아온다(창을 열어 둔 동안은 미룸). 저장이 실패하면 스스로 다시 저장.
+                 대장(calib:data) 스키마는 그대로 — notify.py 자동 알림메일에 영향 없음.
   v0.9.9        : 바로가기 — index.html#plan(또는 ?plan=2027)으로 열면 연간 계획이 바로 열림.
   v0.9.8        : 연간 검교정 계획(일정 + 대상 리스트) 화면 추가. «연간 계획» 버튼 → 연도 선택
                  (기본 2027). 대장(calib:data)의 차기 검교정일로 자동 산출 — 폐기·참고용(주기 0)
@@ -312,7 +318,7 @@ td.act{text-align:right;white-space:nowrap}
 
   <header class="app">
     <div class="brand">
-      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.9</span></h1>
+      <h1>검교정 관리대장 <span style="font-size:11px;font-weight:700;font-family:var(--mono);color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:20px;vertical-align:middle">v0.9.10</span></h1>
       <span class="sub">계측기 리스트 · 검교정 임박 알림</span>
       <span class="co">TAEJIN DITECH · MEASURING INSTRUMENT CALIBRATION</span>
       <span id="syncDot" title="로컬 저장" style="width:9px;height:9px;border-radius:50%;background:#7a8392;display:inline-block;margin-left:2px"></span>
@@ -670,29 +676,148 @@ async function pullSupabase(){
   if(!supaOK) return false;
   setSync("loading");
   try{
-    const {data,error}=await supa.from("kv_store").select("value").eq("key",SUPA_DATAKEY).maybeSingle();
-    if(error) throw error;
-    if(data && data.value){
-      DB = typeof data.value==="string" ? JSON.parse(data.value) : data.value;
-      try{localStorage.setItem(STORE,JSON.stringify(DB));}catch(e){}
-      render();
-      setSync("ok");
-    }else{
-      await pushSupabase();   // 클라우드가 비어있으면 현재 데이터를 최초 업로드
-      setSync("ok");
-    }
+    if(LEDGER.dirty()&&!await LEDGER.save()) return false;   // 불러오기 전에 고친 것 먼저 합쳐 저장
+    if(!await LEDGER.load(true)&&!await LEDGER.save()) return false;   // 클라우드가 비어있으면 현재 데이터를 최초 업로드
+    setSync("ok");
     return true;
   }catch(e){ console.warn("pull",e); setSync("err"); return false; }
 }
-async function pushSupabase(){
-  if(!supaOK) return;
-  setSync("loading");
-  try{
-    const {error}=await supa.from("kv_store").upsert({key:SUPA_DATAKEY,value:DB,updated_at:new Date().toISOString()},{onConflict:"key"});
-    if(error) throw error;
-    setSync("ok");
-  }catch(e){ console.warn("push",e); setSync("err"); }
+async function pushSupabase(){ if(supaOK) await LEDGER.save(); }
+
+/* ===================== 함께 쓰는 문서 합쳐 저장 =====================
+   kv_store 문서 한 장을 여러 PC·휴대폰이 통째로 저장한다. 그래서 켜 둔 화면이 저장하면 그 사이 다른 기기가 넣은 기록이 지워졌다.
+   ① 마지막으로 받은 서버 내용에 이 화면에서 바꾼 것만 얹어, 서버의 저장 시각이 그대로일 때만 저장한다.
+   ② 그 사이 다른 기기가 저장했으면 서버가 받지 않으므로 최신본을 다시 읽어 합친 뒤 저장한다.
+   ※ 같은 코드를 쓰는 곳 : 금형 정기점검 · 검교정 관리대장 · 4M 변경 — 고치면 함께 고칠 것 */
+const kvCopy=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
+let kvN=Math.floor(Math.random()*1000);
+const kvId=()=>Date.now()*1000+(kvN=(kvN+1)%1000);                            // 여러 기기가 같은 순간에 넣어도 겹치지 않는 기록 번호
+function kvSame(a,b){
+  if(a===b||(a==null&&b==null))return true;
+  if(a==null||b==null||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const x=Object.keys(a);
+  return x.length===Object.keys(b).length&&x.every(k=>k in b&&kvSame(a[k],b[k]));
 }
+/* b=마지막으로 맞춘 내용 · m=이 화면 · s=서버 최신본 → 서버 최신본에 이 화면에서 바꾼 것만 얹는다.
+   how : {list:'id'} 이름표로 짝을 맞추는 목록 (gone:다른 기기가 지운 것은 되살리지 않음, group:묶음을 옮기면 맨 뒤로)
+         {cells:1} 1~12월처럼 자리가 정해진 목록 · {keys:{칸:how}} 정해진 칸 · {each:how} 이름이 자유로운 칸 · 없으면 통째로 한 값 */
+function kvMerge(b,m,s,how){
+  if(kvSame(m,b))return s;
+  if(s==null||!how||kvSame(s,b)||m==null||typeof m!=='object'||typeof s!=='object'||Array.isArray(m)!==Array.isArray(s))return m;
+  if(how.cells)return m.map((v,i)=>i<s.length&&kvSame(v,(b||[])[i])?s[i]:v);
+  if(how.list){
+    const id=x=>String(x[how.list]), map=a=>new Map((a||[]).map(x=>[id(x),x])), B=map(b), M=map(m), S=map(s), out=[], tail=[];
+    s.forEach(x=>{const k=id(x);
+      if(!M.has(k)){if(!B.has(k))out.push(x);return}                       // 다른 기기가 넣은 것은 남기고, 이 화면에서 지운 것은 뺀다
+      const y=kvMerge(B.get(k),M.get(k),x,how.each);
+      (how.group&&y[how.group]!==x[how.group]?tail:out).push(y)});
+    m.forEach(x=>{const k=id(x); if(!S.has(k)&&(!B.has(k)||(!how.gone&&!kvSame(x,B.get(k)))))tail.push(x)});   // 이 화면에서 넣은 것
+    return out.concat(tail);
+  }
+  const B=b||{}, out=Object.assign({},s);
+  new Set([...Object.keys(B),...Object.keys(m)]).forEach(k=>{
+    const v=k in m?kvMerge(B[k],m[k],s[k],how.keys?how.keys[k]:how.each):undefined;
+    if(v===undefined)delete out[k]; else out[k]=v;
+  });
+  return out;
+}
+/* o : key 문서 이름 · conn() 주소와 키 · get() 화면 자료 · put(v) 화면 자료 바꾸기 · how 합치는 방법 · busy() 입력 중인가 · draw() 다시 그리기
+       state('saving'|'ok'|'err',오류) 표시 · ver 저장 시각 칸 · from(v)/to(v) 서버 모양 ↔ 합치기용 모양 */
+function kvShare(o){
+  let base,at=null,srv=null,stale=false,run=null,again=false,later=null,retry=null,wait=0;
+  const row1='key=eq.'+encodeURIComponent(o.key), ver=encodeURIComponent(o.ver||'updated_at');
+  async function api(q,init){
+    const c=o.conn(), r=await fetch(c.url+'/rest/v1/kv_store?'+q,Object.assign({cache:'no-store',signal:AbortSignal.timeout?AbortSignal.timeout(30000):undefined},init,
+      {headers:Object.assign({apikey:c.key,Authorization:'Bearer '+c.key,'Content-Type':'application/json'},init&&init.headers)}));
+    if(r.ok)return r.json();
+    const t=await r.text(); let msg=t; try{msg=JSON.parse(t).message||t}catch(_){}
+    throw Object.assign(new Error(String(msg).slice(0,120)||'HTTP '+r.status),{status:r.status});
+  }
+  const mineNow=()=>kvCopy(o.get()), dirty=()=>!kvSame(base,mineNow());
+  async function sync(write){
+    let quick=write&&at!=null&&srv&&dirty();                                   // 마지막으로 받은 서버 내용 위에 바로 얹어 보고, 그 사이 바뀌었으면 다시 읽는다
+    if(!quick&&at!=null){const h=(await api(row1+'&select=v:'+ver))[0]; if(h&&String(h.v)===String(at))return}      // 바뀐 게 없으면 문서를 다시 받지 않음
+    for(let n=0;n<10;n++){
+      let row=true, cur=srv, v=at;
+      if(quick)quick=false;
+      else{
+        row=(await api(row1+'&select=value,v:'+ver))[0]; v=row?row.v:null;
+        cur=row?(typeof row.value==='string'?JSON.parse(row.value):row.value):null;
+        if(cur&&o.from)cur=o.from(cur);
+      }
+      const mine=mineNow(), out=cur?kvMerge(base,mine,cur,o.how):mine, other=!!cur&&String(v)!==String(at);
+      if(write&&!kvSame(out,cur)){
+        const body=JSON.stringify(Object.assign(row?{}:{key:o.key},{value:o.to?o.to(out):out,updated_at:new Date().toISOString()}));
+        let r=null;
+        try{r=await api((row?row1+'&'+ver+(v==null?'=is.null':'=eq.'+encodeURIComponent(v))+'&':'')+'select=v:'+ver,
+          {method:row?'PATCH':'POST',headers:{Prefer:'return=representation'},body})}
+        catch(e){if(row||e.status!==409)throw e}                              // 409 = 그 사이 다른 기기가 처음 만들었음
+        if(!r||!r.length){await new Promise(f=>setTimeout(f,100+Math.random()*400));continue}      // 그 사이 다른 기기가 저장함 → 다시 합침
+        v=r[0].v;
+      }
+      if(write)base=mine;
+      if(other)stale=true;
+      at=v; srv=write?out:cur;
+      return;
+    }
+    throw new Error('다른 기기와 저장이 계속 겹칩니다');
+  }
+  /* 다른 기기가 바꾼 것을 화면에 반영 — 아직 저장하지 않은 입력이 있거나 창을 열어 둔 동안은 미룬다 */
+  function adopt(force){
+    clearTimeout(later);
+    if(!stale||!srv||dirty())return;
+    if(!force&&o.busy()){later=setTimeout(adopt,3000);return}
+    stale=false; o.put(kvCopy(srv)); base=mineNow(); o.draw();
+  }
+  function go(write){                                                          // 한 번에 하나씩 — 저장 중에 또 부르면 이어서 한 번 더
+    if(run){if(write)again=true;return run}
+    return run=(async()=>{
+      try{do{const w=write||again;again=false;await sync(w)}while(again)}finally{run=null}
+      try{adopt()}catch(e){console.error('화면 반영',e)}
+    })();
+  }
+  async function save(){                                                       // 실패하면 간격을 늘려 가며 다시 저장
+    clearTimeout(retry); o.state('saving');
+    try{await go(true);wait=0;o.state('ok');return true}
+    catch(e){clearTimeout(retry);wait=Math.min(wait?wait*2:20,600);retry=setTimeout(save,wait*1000);o.state('err',e);return false}
+  }
+  async function load(force){await go(false);adopt(force);return at!=null}
+  return{start:b=>{base=b===undefined?mineNow():b},base:()=>base,at:()=>at,dirty,save,load,
+    refresh:()=>wait?save():load(), drop:()=>{base=mineNow();at=null}};         // drop : 저장하지 않은 입력을 버리고 다음 불러오기 때 서버 내용으로
+}
+/* 다른 기기가 바꾼 것 받기 — 10분마다, 그리고 이 화면으로 돌아왔을 때 */
+function kvWatch(fn){
+  let t=Date.now(); const go=()=>{if(document.hidden||Date.now()-t<30000)return;t=Date.now();fn()};
+  setInterval(go,600000); document.addEventListener('visibilitychange',go); window.addEventListener('focus',go);
+}
+
+/* 대장 ↔ 합치기용 한 줄 목록. 계측기마다 기기번호를 이름표(KID)로 붙여 짝을 맞춘다 — 기기번호를 고쳐도 같은 계측기로 알아본다.
+   이름표는 화면 안에서만 쓰고 저장하지 않는다. 번호(no)는 팀 안의 순서라 저장할 때 다시 매긴다. */
+const KID=Symbol("kid"), kidAlias=new Map(), KDUP="\u0001";
+const kidOf=r=>String(r.serial||"").trim()||["",r.name,r.spec,r.maker,r.buy].join("|");
+function ledgerList(db){
+  const rows=[]; [...new Set([...TEAMS,...Object.keys(db)])].forEach(t=>(db[t]||[]).forEach(r=>rows.push([t,r])));
+  const used=new Set(rows.map(([,r])=>r[KID]).filter(Boolean));
+  return rows.map(([t,r])=>{
+    const now=kidOf(r);
+    if(r[KID]){ if(r[KID].split(KDUP)[0]!==now) kidAlias.set(now,r[KID]); }
+    else{ const k=kidAlias.get(now)||now; let u=k,n=1; while(used.has(u)) u=k+KDUP+(++n); used.add(u); r[KID]=u; }
+    const {no,calib,next,cycle,...x}=r; return {...x,_c:{calib,next,cycle},_k:r[KID],_t:t};   // 교정일·차기일·주기는 서로 맞물려 한 묶음
+  });
+}
+function ledgerBuild(list){
+  const db={}; TEAMS.forEach(t=>db[t]=[]);
+  list.forEach(({_k,_t,_c,...x})=>{const a=db[_t]=db[_t]||[]; a.push({no:String(a.length+1),...x,..._c,[KID]:_k});});
+  return db;
+}
+const LEDGER=kvShare({key:SUPA_DATAKEY, conn:()=>({url:SUPA_URL,key:SUPA_KEY}),
+  get:()=>ledgerList(DB), from:ledgerList, to:ledgerBuild,
+  put:v=>{ DB=ledgerBuild(v); try{localStorage.setItem(STORE,JSON.stringify(DB));}catch(e){} },
+  how:{list:"_k",gone:1,group:"_t",each:{each:null}},
+  busy:()=>!!document.querySelector(".scrim.on"), draw:()=>render(),
+  state:(s,e)=>{ setSync(s==="saving"?"loading":s); if(s==="err"){ console.warn("push",e); toast("클라우드 저장 실패 — 잠시 뒤 다시 저장합니다"); } }
+});
+LEDGER.start();
 function setSync(s){
   const el=document.getElementById("syncDot"); if(!el)return;
   const m={loading:["#d48806","동기화 중…"],ok:["#2e7d46","클라우드 동기화됨"],err:["#b3261e","동기화 오류"],off:["#7a8392","로컬 저장(클라우드 미연동)"]};
@@ -1150,6 +1275,7 @@ render();
 if(supaOK){
   setSync("loading");
   pullSupabase().then(ok=>{ if(ok) autoMailCheck(); });   // 동기화 성공 시에만 발송
+  kvWatch(()=>LEDGER.refresh().then(()=>setSync("ok")).catch(e=>{ console.warn("다시 확인",e); setSync("err"); }));   // 다른 PC가 바꾼 내용 받기
 } else {
   setSync("off");
   autoMailCheck();   // 클라우드 미연동 환경에서만 로컬 기준 발송
