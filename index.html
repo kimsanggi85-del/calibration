@@ -1275,7 +1275,7 @@ render();
 if(supaOK){
   setSync("loading");
   pullSupabase().then(ok=>{ if(ok) autoMailCheck(); });   // 동기화 성공 시에만 발송
-  kvWatch(()=>LEDGER.refresh().then(()=>setSync("ok")).catch(e=>{ console.warn("다시 확인",e); setSync("err"); }));   // 다른 PC가 바꾼 내용 받기
+  kvWatch(()=>LEDGER.refresh().then(ok=>{ if(ok) setSync("ok"); }).catch(e=>{ console.warn("다시 확인",e); setSync("err"); }));   // 다른 PC가 바꾼 내용 받기
 } else {
   setSync("off");
   autoMailCheck();   // 클라우드 미연동 환경에서만 로컬 기준 발송
